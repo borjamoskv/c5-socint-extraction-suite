@@ -1,243 +1,177 @@
 # c5-socint-extraction-suite
 
-> **Omnivector Social Intelligence (SOCINT) & Forensic Extraction Engine in Pure Python Standard Library.**  
-> *Zero external dependencies. 11 public platforms. Epistemic tiering. Astroturf & Sybil detection. SQLite WAL persistence.*
+A Python standard-library toolkit for collecting public social data, exploring
+interaction patterns, and preserving verifiable local evidence captures.
 
-**Por Borja Fernández Angulo**  
-*Investigador en Sistemas Complejos*
+**Python 3.9+ · No third-party runtime dependencies · MIT license**
 
-[![CI Workflow](https://img.shields.io/badge/CI_Actions-40%2F40_Passing-brightgreen.svg)](https://github.com/borjamoskv/c5-socint-extraction-suite/actions)
-[![Python: 3.9+](https://img.shields.io/badge/Python-3.9%2B-blue.svg)](https://www.python.org/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Zero Dependencies](https://img.shields.io/badge/Dependencies-0%20(Pure%20Stdlib)-orange.svg)](#zero-dependency-guarantee)
+By Borja Fernández Angulo, researcher in complex systems.
 
----
-
-## 1. Architecture & Overview
-
-```mermaid
-flowchart TD
-    classDef ingest fill:#1e293b,stroke:#38bdf8,stroke-width:2px,color:#f8fafc
-    classDef engine fill:#064e3b,stroke:#34d399,stroke-width:2px,color:#f8fafc
-    classDef sink fill:#450a0a,stroke:#f87171,stroke-width:2px,color:#f8fafc
-
-    A["11 Public Platforms<br/>(X · Substack · Reddit · YouTube · HN · Bluesky · Telegram · GitHub · Mastodon · Polymarket · Wikipedia)"]:::ingest --> B["Pure Python Stdlib Extractor<br/>(Zero External Dependencies)"]:::ingest
-    B --> C["Epistemic Tiering (Tiers 1-4) & SNR"]:::engine
-    B --> D["Astroturf Jaccard 3-Gram & CIB Burst Forensics"]:::engine
-    C --> E["SHA-256 Merkle Attestation · SQLite WAL · STIX 2.1"]:::sink
-    D --> E
-```
-
-`c5-socint-extraction-suite` es un motor soberano de extracción forense y análisis de telemetría discursiva diseñado para operar sin fricción técnica, sin necesidad de tokens de API de terceros y sin dependencias externas pesadas.
-
-Diseñado bajo el principio de **alta exergía informativa**, procesa publicaciones, árboles jerárquicos de discusión, perfiles y métricas en 11 plataformas públicas de Internet, calculando simultáneamente la pureza epistemológica del texto analizado y la probabilidad matemática de astroturfing o ataques Sybil en los comentarios.
-
----
-
-## 2. Los 11 Vectores Públicos Soportados
-
-| # | Plataforma | Mecanismo de Ingestión | Capacidades Específicas |
-| :---: | :--- | :--- | :--- |
-| **01** | **X (Twitter)** | `api.fxtwitter.com` + Syndication Fallback | Hilos completos desenrollados (`--unfold`), métricas de engagement, perfiles de autor. |
-| **02** | **Substack** | Archive REST API + HTML Reader | Artículos completos, árbol de comentarios y red de recomendaciones (PODs). |
-| **03** | **Reddit** | JSON API + Auto-Fallback a Atom RSS | Bypass determinista de WAF 403, hilos anidados, índice de controversia y entropía de Shannon ($H_{\text{sub}}$). |
-| **04** | **YouTube** | oEmbed API + Transcripción Pública | Metadatos de vídeo, miniaturas y extracción de subtítulos automáticos en texto plano. |
-| **05** | **Hacker News** | Algolia REST API (`hn.algolia.com/api/v1`) | Árbol recursivo de comentarios y karma histórico de usuario vía Firebase v0. |
-| **06** | **Bluesky (ATProto)** | Public AppView (`public.api.bsky.app`) | Hilos públicos, reposts, likes y perfiles desautenticados. |
-| **07** | **Telegram** | Web Preview (`t.me/s/{channel}`) | Canales abiertos, vistas acumuladas y mensajes reenviados sin bot token. |
-| **08** | **GitHub** | Atom Feed (`github.com/{user}.atom`) | Trazabilidad de actividad de desarrolladores, commits y lanzamientos públicos. |
-| **09** | **Mastodon** | Fediverse Instance REST API | Toots, reblogs, réplicas y metadatos de instancias federadas abiertas. |
-| **10** | **Prediction Markets** | Polymarket Gamma & Manifold REST | Probabilidades implícitas de consenso, volumen acumulado y liquidez de mercado. |
-| **11** | **Wikipedia** | MediaWiki Revisions API (`w/api.php`) | Detección de guerras de edición, frecuencia de reversiones y concentración de editores. |
-
----
-
-## 3. Motores Forenses y Epistémicos
-
-### Clasificación Epistémica C5-REAL (4 Tiers)
-El analizador descompone el texto y clasifica cada párrafo o segmento informativo en 4 niveles de solidez:
-- **Tier 1 (Hechos Verificados):** Enlaces directos a fuentes primarias (DOIs, GitHub commits, repositorios oficiales, hashes on-chain).
-- **Tier 2 (Evidencia Experimental):** Citas numéricas concretas, benchmarks, métricas reproducibles y telemetría.
-- **Tier 3 (Modelos / Doctrina):** Marcos teóricos, analogías estructuradas, postulados y modelos explicativos.
-- **Tier 4 (Especulación / Cheap Talk):** Retórica sin datos, adjetivación vacía, hypes y afirmaciones sin soporte empírico.
-
-$$\text{SNR} = \frac{\text{Tier 1} + 0{,}75 \cdot \text{Tier 2}}{1 + 0{,}5 \cdot \text{Tier 3} + \text{Tier 4}}$$
-
-### Detección de Astroturfing y Granjas Sybil
-Evalúa la matriz de comentarios comparando la similitud léxica cruzada entre participantes mediante el índice de Jaccard sobre 3-gramas:
-
-$$J(A, B) = \frac{|N_3(A) \cap N_3(B)|}{|N_3(A) \cup N_3(B)|}$$
-
-$$\text{Riesgo} = \min(1{,}0, \; 0{,}35 \cdot C_{\text{autor}} + 1{,}30 \cdot R_{\text{duplicados}})$$
-
-Detecta patrones donde cuentas con identificadores formalmente distintos copian y pegan el mismo mensaje o plantilla propagandística con pequeñas variaciones.
-
-### TemporalForensics & Detección de Ráfagas Coordinadas (CIB)
-Evalúa los intervalos entre comentarios ($\Delta t$) calculando el parámetro de Burstiness $B = \frac{\sigma - \mu}{\sigma + \mu} \in [-1, 1]$ y el factor de Fano ($F = \frac{\sigma^2}{\mu}$):
-- **Inyección Periódica ($B \le -0.70$):** Detecta bots cronometrados y scripts de goteo deterministas.
-- **Ráfagas Coordinadas ($B > 0.25$, $\ge 3$ comentarios en $\le 15$s):** Detecta ataques coordinados de bots o spam sincronizado.
-- **Llegada Poissoniana:** Comportamiento estocástico orgánico de usuarios humanos.
-
-### LexicalDispersion & Entropía Hapax Legomena
-Mide la riqueza del vocabulario y la tasa de términos únicos (Hapax Legomena) frente a la masa total de tokens, discriminando texto sintético o plantillas prefabricadas de LLMs frente a la prosa humana espontánea.
-
-### IdentityPivotEngine & Dossier Unificado OSINT
-Genera objetivos de investigación unificada expandiendo cualquier handle hacia las plataformas soportadas (X, Bluesky, GitHub, Telegram, Reddit, Substack, YouTube, Hacker News, Mastodon) mediante `--pivot`.
-
-### MerkleAttestation & Sello Criptográfico Anti-Manipulación
-Calcula de forma determinista la raíz de Merkle SHA-256 (`merkle_root`) sobre todos los campos de evidencia indexados. Cualquier alteración posterior de un byte en el contenido o metadatos invalida la raíz, garantizando admisibilidad forense (`INV_C5_CANONICAL_ONTOLOGY` O1 y O8).
-
-### SentimentAffectEngine & Volatilidad Emocional
-Motor léxico puro de valencia y excitación emocional:
-- **Polaridad Media:** Puntuación normalizada en $[-1.0, +1.0]$.
-- **Volatilidad Emocional:** Desviación estándar de sentimiento entre comentarios.
-- **Alerta de Indignación Polarizada (Manufactured Outrage):** Detecta campañas hostiles coordinadas con fuerte sesgo negativo y alta volatilidad.
-
-### ActorNetwork & Métricas de Centralidad (PageRank & Degree)
-Construye sobre la marcha el grafo de interacción social extrayendo menciones (`@usuario`, `u/autor`), dominios citados y relaciones de réplica/recomendación:
-- **Centralidad de Grado & PageRank:** Cálculo matricial por Power Iteration sin NumPy ni dependencias (`--centrality-check`). Identifica autoridades y puentes de influencia.
-- **Gephi XML GEXF:** Formato nativo de grafos para análisis de centralidad y comunidades (`--export-gexf`).
-- **Visualización Mermaid:** Exportación directa a diagramas compatibles con GitHub y editores Markdown (`--export-mermaid`).
-- **Graphviz DOT:** Topologías de red exportables a formatos vectoriales para Graphviz (`--export-dot`).
-
-### CoordinatedActionMatrix & Sincronización Temporal (CIB Co-Occurrence)
-Identifica parejas de actores que intervienen en proximidad temporal estrecha ($\Delta t \le 60\text{s}$) sobre el mismo objetivo, calculando un score de sincronización CIB para desenmascarar cuentas títere orquestadas (`--cib-matrix`).
-
-### StixThreatIntel & Exportación STIX 2.1 (OASIS Open Standard)
-Genera paquetes estándar de inteligencia de amenazas STIX 2.1 (`identity`, `observed-data`, `indicator`, `relationship`) compatibles de forma inmediata con OpenCTI, MISP, Maltego y Splunk (`--export-stix threat_intel.json`).
-
-### Bóveda Local SQLite WAL
-Almacenamiento transaccional local (`~/.gemini/antigravity/socint_vault.db`) en modo WAL (Write-Ahead Logging), garantizando cero filtración de telemetría a infraestructuras en la nube.
-
----
-
-## 4. Quickstart & Installation
+## Install and run
 
 ```bash
 git clone https://github.com/borjamoskv/c5-socint-extraction-suite.git
 cd c5-socint-extraction-suite
-pip install -e .
-./bin/socint --help
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -e .
+socint --help
 ```
 
-### Requisitos
-- Python 3.9 o superior.
-- **Cero dependencias externas:** utiliza exclusivamente la biblioteca estándar (`urllib`, `sqlite3`, `xml.etree.ElementTree`, `re`, `json`, `math`, `html`, `argparse`, `hashlib`).
+Without installation, run `python3 bin/socint --help` from the checkout. Both
+entry points use the same `src/socint/core.py` implementation.
 
----
-
-## 5. Ejemplos de Línea de Comandos
-
-### Extracción de Hilo en X (Twitter) con Desenlace Completo
-```bash
-socint --url "https://x.com/borjamoskv/status/123456789" --unfold --save-vault
-```
-
-### Dossier de Identidad Cruzada (OSINT Pivot hacia 11 Plataformas)
-```bash
-socint --pivot "borjamoskv"
-```
-
-### Auditoría Forense Completa con Detección de Ráfagas (CIB) y Dispersión Léxica
-```bash
-socint --url "https://reddit.com/r/technology/comments/xyz123/title/" --burst-check --lexical-check
-```
-
-### Centralidad de Red, Matriz CIB y Exportación STIX 2.1
-```bash
-socint --url "https://news.ycombinator.com/item?id=40000000" --centrality-check --cib-matrix --export-stix threat_intel.json
-```
-
-### Exportación a Gephi GEXF y Diagrama Mermaid
-```bash
-socint --url "https://news.ycombinator.com/item?id=40000000" --network --export-gexf red.gexf --export-mermaid red.mmd
-```
-
-### Generación de Dossier Forense Interactivo (Dashboard HTML Offline)
-```bash
-socint --url "https://reddit.com/r/technology/comments/xyz123/title/" --format html -o dossier.html
-```
-
-### Exportación Tabular para Datasets Forenses (CSV RFC 4180)
-```bash
-socint --batch urls.txt --format csv -o dataset.csv
-```
-
-### Consulta de Bóveda Local SQLite
-```bash
-# Ver estadísticas acumuladas
-socint --stats
-
-# Búsqueda semántica o por palabras clave en telemetría archivada
-socint --vault-query "SELECT platform, author, extracted_at FROM socint_vault;"
-```
-
----
-
-## 6. Certificación en Silicio (Tests Deterministas)
-
-El repositorio incluye una suite de pruebas unitarias 100% offline y reproducibles sin acceso a red:
+## Collect, seal, and verify
 
 ```bash
-make test
-# O directamente:
-python3 tests/test_socint.py
+socint --url 'https://news.ycombinator.com/item?id=40000000' \
+  --format json --network --cib-matrix --save-vault \
+  --vault-db ./evidence.db --output evidence.json
+
+# Offline integrity verification; returns nonzero if verification fails.
+socint --verify evidence.json
 ```
 
-```text
-=== SOCINT C5-REAL DETERMINISTIC TEST SUITE (35/35 OMNIVECTOR) ===
-  [PASS] 01. X / Twitter URL Parsing (Tweets & Profiles)
-  [PASS] 02. Substack URL Parsing (Posts & Publications)
-  [PASS] 03. Reddit URL Parsing (Threads, Subreddits & Users)
-  [PASS] 04. YouTube URL Parsing (Watch & youtu.be)
-  [PASS] 05. Hacker News URL Parsing (Items & Users)
-  [PASS] 06. Bluesky URL Parsing (Posts & Profiles)
-  [PASS] 07. Telegram URL Parsing (Channels & Messages)
-  [PASS] 08. GitHub URL Parsing (Repositories & Users)
-  [PASS] 09. Mastodon / Fediverse URL Parsing
-  [PASS] 10. Prediction Market URL Parsing (Polymarket & Manifold)
-  [PASS] 11. Wikipedia URL Parsing (Language & Encoded Title)
-  [PASS] 12. EpistemicClassifier (4 C5-REAL Tiers & SNR Calculation)
-  [PASS] 13. AstroturfDetector (Jaccard N-Grams & Sybil Attack Detection)
-  [PASS] 14. Shannon Entropy Calculation for Distributions
-  [PASS] 15. Hacker News Data Normalization
-  [PASS] 16. Bluesky ATProto Data Normalization
-  [PASS] 17. Telegram Channel Data Normalization
-  [PASS] 18. GitHub Feed & Commit Data Normalization
-  [PASS] 19. Wikipedia Revision Forensics & Edit War Analysis
-  [PASS] 20. SQLite Readonly Query CLI & Omnivector Markdown Report Rendering
-  [PASS] 21. ActorNetwork Mentions, Links & Interactions Extraction
-  [PASS] 22. ActorNetwork Mermaid Graph Serialization
-  [PASS] 23. ActorNetwork Graphviz DOT Graph Serialization
-  [PASS] 24. Standalone HTML Forensic Dashboard Generation (Zero CDN, Offline)
-  [PASS] 25. Tabular CSV Export (RFC 4180 Escaping & Extraction)
-  [PASS] 26. TemporalForensics Periodic Bot Drip / Scheduler Detection
-  [PASS] 27. TemporalForensics Coordinated Burst Detection (CIB Bot Burst)
-  [PASS] 28. LexicalDispersion & Hapax Legomena Richness (Anti-LLM Monotony)
-  [PASS] 29. IdentityPivotEngine Cross-Platform Footprint Dossier Generation
-  [PASS] 30. Full Omnivector Report Synthesis (Temporal + Lexical + Epistemic)
-  [PASS] 31. Merkle Root Hash & Cryptographic Tree Computation (Tamper-Proof)
-  [PASS] 32. ActorNetwork Gephi XML GEXF Graph Serialization
-  [PASS] 33. SentimentAffectEngine Valence & Polarity Scoring (Zero Dependencies)
-  [PASS] 34. SentimentAffectEngine Outrage & Emotional Volatility Detection
-  [PASS] 35. Full Omnivector Attestation Report (Merkle + Sentiment + Topology)
-  [PASS] 36. ActorNetwork Degree Centrality (In-Degree & Out-Degree)
-  [PASS] 37. Power Iteration PageRank Convergence & Influencer Ranking
-  [PASS] 38. CoordinatedActionMatrix CIB Co-Occurrence & Burst Pairing
-  [PASS] 39. STIX 2.1 Threat Intel Bundle Generation & Spec Validation
-  [PASS] 40. End-to-End Omnivector Attestation Dossier (Merkle + STIX + Centrality + Affect)
+Every successful extraction receives a `sha256-json-v2` Merkle seal **after**
+analysis, graph construction, and capture-ID assignment. Verification covers
+field names, JSON values and types, nested content, and seal metadata. Object
+key order does not affect verification; array order does.
 
-[✓] ALL 40/40 OMNIVECTOR VERIFICATION CHECKS PASSED DETERMINISTICALLY.
+The seal detects changes relative to its recorded hash. It is not a digital
+signature, trusted timestamp, source authentication, fact check, or guarantee
+of legal admissibility. Someone who can change the evidence and recompute the
+seal can replace both. Keep a trusted external copy of the root when needed.
+
+### Compatibility with earlier captures
+
+Version 1.5 uses a new hash format. Earlier unversioned seals hashed values
+without binding field names or scalar types and cannot be verified as v2.
+`--verify` rejects legacy or missing seals; it never silently upgrades them.
+Preserve originals when explicitly resealing old material. Resealing only
+establishes integrity of the supplied current content.
+
+## Batch processing and automation
+
+Put one URL per line in `urls.txt`. Blank lines and lines whose first non-space
+character is `#` are ignored.
+
+```bash
+socint --batch urls.txt --format json --output captures.json
+socint --verify captures.json
+socint --batch urls.txt --format csv --output dataset.csv
 ```
 
----
+- `--url --format json` emits one JSON object.
+- `--batch --format json` emits an array, including for a one-target batch.
+- Status and error messages go to stderr; stdout remains usable as data.
+- A failed target does not stop the remaining targets. Successful results are
+  emitted, and the process returns **1** if any target failed.
+- Exit **0** means success; exit **2** indicates invalid CLI usage.
+- If every target fails, an existing output file is left untouched.
+- Completed output files are replaced atomically. Multiple output files and
+  SQLite writes are not one shared transaction; a saved capture may remain if
+  a later export fails.
+- Multi-target batches reject HTML and graph/STIX sidecar exports before
+  fetching, avoiding overwritten graphs and concatenated HTML documents.
 
-## 7. License & Security
+Use one primary mode at a time: `--url`, `--batch`, `--pivot`, `--verify`,
+`--vault-stats`, or `--vault-query`.
 
-Distribuido bajo licencia **MIT**. Consulte el archivo [LICENSE](LICENSE) y las directrices de seguridad y divulgación en `SECURITY.md` y `CONTRIBUTING.md`.
+## Local evidence vault
 
----
+`--save-vault` stores the complete emitted document, including analyses and the
+final seal, in `socint_vault.evidence_json`. Each capture has its own UUID;
+repeated captures and matching platform source IDs no longer replace earlier
+rows. An explicitly reused `vault_record_id` fails instead of overwriting data.
 
-**Firmado:**  
-**Borja Fernández Angulo**  
-*Investigador en Sistemas Complejos*
+Existing databases receive an additive `evidence_json` column on their next
+write. Existing rows remain unchanged with `NULL` in that column: missing
+historical evidence cannot be reconstructed by migration. Read-only operations
+do not initialize or migrate databases.
+
+```bash
+socint --vault-stats --vault-db ./evidence.db
+socint --vault-query \
+  'SELECT record_id, platform, author, captured_at FROM socint_vault;' \
+  --vault-db ./evidence.db
+```
+
+The default database path remains `~/.gemini/antigravity/socint_vault.db`.
+Use `--vault-db` to select another path. The Python `save_to_vault` API can also
+store unsealed documents; it rejects a present but invalid or legacy seal.
+The vault is ordinary SQLite storage, not encrypted or protected against a
+local process with write access.
+
+## Platform adapters
+
+| Platform | Public data path |
+| --- | --- |
+| X / Twitter | FxTwitter and syndication endpoints; posts, profiles, thread unfolding |
+| Substack | Public archive/post endpoints, HTML, comments, recommendations |
+| Reddit | Public JSON, with RSS/reader fallbacks; threads, subreddits, user activity |
+| YouTube | oEmbed metadata and available public transcripts |
+| Hacker News | Algolia items and Firebase user profiles |
+| Bluesky | Public ATProto AppView posts and profiles |
+| Telegram | Public channel/message web previews |
+| GitHub | Public user activity and repository Atom feeds |
+| Mastodon | Public status API on a selected instance |
+| Prediction markets | Polymarket and Manifold public endpoints |
+| Wikipedia | MediaWiki revision history |
+
+These are implemented adapters, not an uptime guarantee. Remote APIs, access
+restrictions, rate limits, deleted content, and HTML changes can affect results.
+Extraction sends requests to the selected services and, for some adapters,
+third-party mirrors. Local report generation does not make collection offline.
+
+## Analysis and exports
+
+The toolkit includes rule-based epistemic classification, lexical similarity,
+author concentration, temporal burst statistics, lexical diversity, sentiment
+lexicons, interaction graphs, PageRank, and co-occurrence analysis. These are
+exploratory indicators. Scores do not establish that an account is a bot, that
+text is AI-generated, that a claim is true, or that users are coordinating.
+No real-world false-positive rate is established by the bundled fixtures.
+
+```bash
+# Generate candidate profile URLs without claiming they share an identity.
+socint --pivot example --format json
+
+# Graph exports and centrality for one target.
+socint --url 'https://news.ycombinator.com/item?id=40000000' \
+  --network --centrality-check --export-mermaid graph.mmd \
+  --export-dot graph.dot --export-gexf graph.gexf
+
+# Standalone report (no CDN required to view it).
+socint --url 'https://news.ycombinator.com/item?id=40000000' \
+  --format html --output report.html
+```
+
+Markdown and CSV reports are also available. `--export-stix bundle.json`
+produces a STIX-shaped export; interoperability with every STIX 2.1 consumer
+has not been certified. Sidecar exports are derived views; `--verify` accepts
+the sealed JSON document or JSON batch, not HTML, CSV, graph, or STIX files.
+
+For compatibility, `--burst-check`, `--lexical-check`, `--sentiment-check`, and
+`--merkle-seal` remain accepted. The corresponding analyses run automatically
+when input data is available, and extraction sealing is always enabled.
+`--limit` and `--depth` are adapter-specific, not global collection guarantees.
+
+## Development and verification
+
+```bash
+make check                 # stdlib unittest discovery plus bytecode compilation
+python3 -m pip install ruff==0.15.6
+make lint
+# Optional, if pytest is installed:
+pytest -q
+```
+
+The test suite includes the 40 legacy checks and regression cases for hash
+collisions, tampering, malformed verification files, batch output, process exit
+codes, capture retention, additive migration, and complete-document storage.
+All tests use synthetic fixtures and temporary databases. CI runs discovery,
+compilation, lint, and installation on Linux and macOS with Python 3.9–3.13.
+Offline tests do not establish live availability of all platform adapters.
+
+See [the seal format](docs/evidence-format.md), [LICENSE](LICENSE), and
+[SECURITY.md](SECURITY.md).

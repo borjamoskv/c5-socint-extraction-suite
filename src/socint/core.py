@@ -25,6 +25,12 @@ import time
 import html
 import sqlite3
 import argparse
+import hashlib
+import hmac
+import tempfile
+import uuid
+from contextlib import closing
+from pathlib import Path
 from datetime import datetime, timezone
 import urllib.request
 import urllib.parse
@@ -690,33 +696,84 @@ class SentimentAffectEngine:
 # MERKLE ATTESTATION & CRYPTOGRAPHIC PROOF (Tamper-Evident Evidence Seal)
 # -----------------------------------------------------------------------------
 
+MERKLE_ALGORITHM = "sha256-json-v2"
+
+
+def _canonical_json(value):
+    """Encode JSON deterministically without coercing object keys or NaN."""
+    def validate_keys(item):
+        if isinstance(item, dict):
+            if any(not isinstance(key, str) for key in item):
+                raise TypeError("Evidence object keys must be strings")
+            for child in item.values():
+                validate_keys(child)
+        elif isinstance(item, (list, tuple)):
+            for child in item:
+                validate_keys(child)
+
+    validate_keys(value)
+    return json.dumps(value, sort_keys=True, ensure_ascii=False,
+                      separators=(",", ":"), allow_nan=False).encode("utf-8")
+
+
 def compute_merkle_root(fields_dict):
-    """Calcula la raíz de Merkle SHA-256 sobre los campos de evidencia indexados."""
-    import hashlib
-    leaves = []
-    for k in sorted(fields_dict.keys()):
-        val = fields_dict[k]
-        if isinstance(val, (dict, list)):
-            val_bytes = json.dumps(val, sort_keys=True, ensure_ascii=False).encode("utf-8")
-        else:
-            val_bytes = str(val).encode("utf-8")
-        leaves.append(hashlib.sha256(val_bytes).hexdigest())
+    """Hash sorted [field name, JSON value] leaves using the v2 format.
 
-    current = sorted(leaves)
+    Domain prefixes distinguish empty trees, leaves and internal nodes. Odd
+    levels duplicate the final node. This format is incompatible with v1.
+    """
+    if not isinstance(fields_dict, dict):
+        raise TypeError("Evidence must be a JSON object")
+    _canonical_json(fields_dict)
+    current = [hashlib.sha256(b"\x00" + _canonical_json([key, fields_dict[key]])).digest()
+               for key in sorted(fields_dict)]
     if not current:
-        return hashlib.sha256(b"").hexdigest()
-
+        return hashlib.sha256(b"\x02").hexdigest()
     while len(current) > 1:
-        next_level = []
-        for i in range(0, len(current), 2):
-            if i + 1 < len(current):
-                combined = (current[i] + current[i+1]).encode("utf-8")
-            else:
-                combined = (current[i] + current[i]).encode("utf-8")
-            next_level.append(hashlib.sha256(combined).hexdigest())
-        current = next_level
+        if len(current) % 2:
+            current.append(current[-1])
+        current = [hashlib.sha256(b"\x01" + current[i] + current[i + 1]).digest()
+                   for i in range(0, len(current), 2)]
+    return current[0].hex()
 
-    return current[0]
+
+def seal_evidence(data):
+    """Return a sealed copy covering every field and the seal's metadata."""
+    sealed = {key: value for key, value in data.items() if key != "merkle_seal"}
+    metadata = {
+        "algorithm": MERKLE_ALGORITHM,
+        "leaf_count": len(sealed),
+        "sealed_at": datetime.now(timezone.utc).isoformat(),
+    }
+    sealed["merkle_seal"] = metadata
+    root = compute_merkle_root(sealed)
+    sealed["merkle_seal"] = dict(metadata, merkle_root=root)
+    return sealed
+
+
+def verify_merkle_seal(data):
+    """Verify v2 integrity; this does not authenticate the source or timestamp."""
+    if not isinstance(data, dict):
+        return False
+    seal = data.get("merkle_seal")
+    if not isinstance(seal, dict) or set(seal) != {
+        "algorithm", "leaf_count", "sealed_at", "merkle_root"
+    }:
+        return False
+    root = seal["merkle_root"]
+    if (seal["algorithm"] != MERKLE_ALGORITHM
+            or type(seal["leaf_count"]) is not int
+            or seal["leaf_count"] != len(data) - 1
+            or not isinstance(seal["sealed_at"], str)
+            or not isinstance(root, str) or not re.fullmatch(r"[0-9a-f]{64}", root)):
+        return False
+    payload = dict(data, merkle_seal={key: value for key, value in seal.items()
+                                    if key != "merkle_root"})
+    try:
+        return hmac.compare_digest(root, compute_merkle_root(payload))
+    except (TypeError, ValueError):
+        return False
+
 
 
 # -----------------------------------------------------------------------------
@@ -1524,7 +1581,7 @@ class RedditAdapter:
         jina_url = f"https://r.jina.ai/https://www.reddit.com/r/{subreddit}/comments/{post_id}"
         try:
             status, body, _ = http_get(jina_url, timeout=12)
-            lines = [l.strip() for l in body.split("\n") if l.strip()]
+            lines = [line.strip() for line in body.split("\n") if line.strip()]
             title = lines[0] if lines else f"Hilo {post_id}"
             return {
                 "platform": "reddit",
@@ -2061,10 +2118,11 @@ class WikipediaAdapter:
 # -----------------------------------------------------------------------------
 
 def init_vault(db_path=DEFAULT_DB_PATH):
+    db_path = os.path.expanduser(os.fspath(db_path))
     os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
-    conn = sqlite3.connect(db_path, timeout=5)
-    conn.execute("PRAGMA journal_mode = WAL;")
-    with conn:
+    with closing(sqlite3.connect(db_path, timeout=5)) as conn, conn:
+        conn.execute("PRAGMA journal_mode = WAL;")
+        conn.execute("BEGIN IMMEDIATE")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS socint_vault (
                 record_id TEXT PRIMARY KEY,
@@ -2077,60 +2135,68 @@ def init_vault(db_path=DEFAULT_DB_PATH):
                 metrics_json TEXT,
                 epistemic_counts_json TEXT,
                 snr_score REAL,
-                captured_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                captured_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                evidence_json TEXT
             );
         """)
-    conn.close()
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(socint_vault)")}
+        if "evidence_json" not in columns:
+            conn.execute("ALTER TABLE socint_vault ADD COLUMN evidence_json TEXT")
 
 
 def save_to_vault(data, db_path=DEFAULT_DB_PATH):
+    """Append a capture and its full JSON; never replace an existing capture."""
+    evidence_json = _canonical_json(data).decode("utf-8")
+    if "merkle_seal" in data and not verify_merkle_seal(data):
+        raise ValueError("Refusing to store evidence with an invalid or legacy seal")
+    db_path = os.path.expanduser(os.fspath(db_path))
     init_vault(db_path)
-    conn = sqlite3.connect(db_path, timeout=5)
-    with conn:
-        rec_id = str(data.get("id") or data.get("permalink") or data.get("url") or f"{data.get('platform')}_{int(time.time())}")
-        plat = data.get("platform", "unknown")
-        target_type = data.get("type", "unknown")
-        url = data.get("url") or data.get("canonical_url") or data.get("permalink") or ""
-        author = ""
-        if isinstance(data.get("author"), dict):
-            author = data["author"].get("screen_name") or data["author"].get("handle") or data["author"].get("name") or ""
-        elif isinstance(data.get("author"), str):
-            author = data.get("author")
-
-        title = data.get("title") or (data.get("text", "")[:80] if data.get("text") else "")
-        content = data.get("text") or data.get("content") or data.get("selftext") or ""
-        metrics_json = json.dumps(data.get("metrics") or {})
-        epistemic = data.get("epistemic_audit") or {}
-        epistemic_counts = json.dumps(epistemic.get("counts") or {})
-        snr = epistemic.get("signal_ratio", 0.50)
-
+    rec_id = str(data.get("vault_record_id") or uuid.uuid4())
+    plat = data.get("platform", "unknown")
+    target_type = data.get("type", "unknown")
+    url = data.get("url") or data.get("canonical_url") or data.get("permalink") or ""
+    author = ""
+    if isinstance(data.get("author"), dict):
+        author = data["author"].get("screen_name") or data["author"].get("handle") or data["author"].get("name") or ""
+    elif isinstance(data.get("author"), str):
+        author = data.get("author")
+    title = data.get("title") or (data.get("text", "")[:80] if data.get("text") else "")
+    content = data.get("text") or data.get("content") or data.get("selftext") or ""
+    metrics_json = json.dumps(data.get("metrics") or {})
+    epistemic = data.get("epistemic_audit") or {}
+    epistemic_counts = json.dumps(epistemic.get("counts") or {})
+    snr = epistemic.get("signal_ratio", 0.50)
+    with closing(sqlite3.connect(db_path, timeout=5)) as conn, conn:
         conn.execute("""
-            INSERT OR REPLACE INTO socint_vault
-            (record_id, platform, target_type, url, author, title, raw_content, metrics_json, epistemic_counts_json, snr_score)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
-        """, (rec_id, plat, target_type, url, author, title, content, metrics_json, epistemic_counts, snr))
-
-    conn.close()
+            INSERT INTO socint_vault
+            (record_id, platform, target_type, url, author, title, raw_content,
+             metrics_json, epistemic_counts_json, snr_score, evidence_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+        """, (rec_id, plat, target_type, url, author, title, content,
+              metrics_json, epistemic_counts, snr, evidence_json))
     return rec_id
 
 
+def _readonly_vault(db_path):
+    uri = Path(db_path).expanduser().resolve().as_uri() + "?mode=ro"
+    return sqlite3.connect(uri, uri=True, timeout=5)
+
+
 def vault_stats(db_path=DEFAULT_DB_PATH):
-    init_vault(db_path)
-    conn = sqlite3.connect(db_path)
-    cur = conn.cursor()
-    total_records = cur.execute("SELECT COUNT(*) FROM socint_vault;").fetchone()[0]
-    platforms = cur.execute("SELECT platform, COUNT(*) FROM socint_vault GROUP BY platform;").fetchall()
-    avg_snr = cur.execute("SELECT AVG(snr_score) FROM socint_vault;").fetchone()[0] or 0.0
-    latest = cur.execute("SELECT record_id, platform, author, snr_score, captured_at FROM socint_vault ORDER BY captured_at DESC LIMIT 5;").fetchall()
-    conn.close()
+    with closing(_readonly_vault(db_path)) as conn:
+        cur = conn.cursor()
+        total_records = cur.execute("SELECT COUNT(*) FROM socint_vault;").fetchone()[0]
+        platforms = cur.execute("SELECT platform, COUNT(*) FROM socint_vault GROUP BY platform;").fetchall()
+        avg_snr = cur.execute("SELECT AVG(snr_score) FROM socint_vault;").fetchone()[0] or 0.0
+        latest = cur.execute("SELECT record_id, platform, author, snr_score, captured_at FROM socint_vault ORDER BY captured_at DESC LIMIT 5;").fetchall()
 
     lines = [
-        f"=== TELEMETRÍA DE BÓVEDA SOCINT C5-REAL (SQLite WAL) ===",
+        "=== TELEMETRÍA DE BÓVEDA SOCINT C5-REAL (SQLite WAL) ===",
         f"Base de datos: {db_path}",
         f"Registros Totales: {total_records}",
         f"Score SNR Medio Global: {avg_snr * 100:.1f}%",
-        f"",
-        f"Distribución por Plataforma:",
+        "",
+        "Distribución por Plataforma:",
     ]
     for p, c in platforms:
         lines.append(f"  • {p.upper():14s}: {c} registros")
@@ -2143,16 +2209,13 @@ def vault_stats(db_path=DEFAULT_DB_PATH):
 
 
 def vault_query(sql_query, db_path=DEFAULT_DB_PATH):
-    init_vault(db_path)
     clean_sql = sql_query.strip()
-    if not clean_sql.lower().startswith("select"):
-        raise ValueError("Solo se autorizan sentencias de lectura SELECT en la bóveda.")
-    conn = sqlite3.connect(db_path)
-    cur = conn.cursor()
-    cur.execute(clean_sql)
-    col_names = [d[0] for d in cur.description]
-    rows = cur.fetchall()
-    conn.close()
+    if not re.match(r"(?is)^select\b", clean_sql):
+        raise ValueError("Only SELECT queries are allowed")
+    with closing(_readonly_vault(db_path)) as conn:
+        cur = conn.execute(clean_sql)
+        col_names = [d[0] for d in cur.description]
+        rows = cur.fetchall()
 
     lines = [" | ".join(col_names), "-" * (len(" | ".join(col_names)) + 5)]
     for r in rows:
@@ -2170,47 +2233,47 @@ def generate_markdown_report(data, epistemic_audit=None, astroturf_audit=None):
 
     lines = [
         f"# Informe de Inteligencia Social SOCINT C5-REAL: {plat}",
-        f"",
-        f"> **Auditoría Forense C5:** Extracción Determinista en Silicio  ",
+        "",
+        "> **Auditoría Forense C5:** Extracción Determinista en Silicio  ",
         f"> **Fecha de Captura:** `{ts}`  ",
-        f"> **Estado del Canal:** `Soberano · Zero Cloud Leak`  ",
-        f"",
-        f"---",
-        f"",
+        "> **Estado del Canal:** `Soberano · Zero Cloud Leak`  ",
+        "",
+        "---",
+        "",
     ]
 
     if plat == "X":
         if data.get("type") == "profile":
             lines.extend([
                 f"## 👤 Auditoría Forense de Perfil X (Twitter): @{data.get('screen_name')}",
-                f"",
+                "",
                 f"- **Nombre:** **{data.get('name')}** (`@{data.get('screen_name')}`)",
                 f"- **Verificación:** `{'✅ ' + str(data.get('verification_type')).upper() if data.get('verified') else '❌ No verificado'}`",
                 f"- **Audiencia:** {data.get('followers', 0):,} Followers | {data.get('following', 0):,} Siguiendo",
                 f"- **Actividad:** {data.get('tweets_count', 0):,} Tweets | {data.get('media_count', 0):,} Media | {data.get('likes', 0):,} Likes",
                 f"- **Fecha de Creación:** `{data.get('joined', 'N/A')}`",
-                f"",
-                f"### Biografía",
+                "",
+                "### Biografía",
                 f"> {data.get('description', '*(Sin biografía)*')}",
-                f"",
+                "",
             ])
         elif data.get("type") == "thread":
             author = data.get("author", {}) or {}
             metrics = data.get("metrics", {}) or {}
             lines.extend([
                 f"## 🧵 Hilo Desenlazado de X (Twitter): @{author.get('screen_name')}",
-                f"",
+                "",
                 f"- **Autor:** **{author.get('name')}** (`@{author.get('screen_name')}`)",
                 f"- **Total de Entregas:** `{data.get('total_tweets')}` tweets encadenados",
                 f"- **Impacto Agregado:** {metrics.get('total_likes', 0):,} Likes | {metrics.get('total_retweets', 0):,} RTs | {metrics.get('total_replies', 0):,} Replies",
                 f"- **Enlace Raíz:** [{data.get('url')}]({data.get('url')})",
-                f"",
-                f"### Contenido Completo del Hilo",
-                f"",
-                f"```text",
+                "",
+                "### Contenido Completo del Hilo",
+                "",
+                "```text",
                 f"{data.get('text', '')}",
-                f"```",
-                f"",
+                "```",
+                "",
             ])
         else:
             author = data.get("author", {}) or {}
@@ -2223,19 +2286,19 @@ def generate_markdown_report(data, epistemic_audit=None, astroturf_audit=None):
             author_display = (author.get('name') or author.get('screen_name')) if isinstance(author, dict) else str(author)
             screen_display = author.get('screen_name', author_display) if isinstance(author, dict) else str(author)
             lines.extend([
-                f"## 🛰️ Telemetría de Publicación (X/Twitter)",
-                f"",
+                "## 🛰️ Telemetría de Publicación (X/Twitter)",
+                "",
                 f"- **Autor:** **{author_display}** (`@{screen_display}`)",
                 f"- **URL:** [{data.get('url')}]({data.get('url')})",
                 f"- **Fecha:** `{data.get('created_at', 'N/A')}`",
                 f"- **Métricas de Impacto:** {likes:,} Likes | {retweets:,} RTs | {replies:,} Replies | {views:,} Views",
-                f"",
-                f"### Contenido Extraído",
-                f"",
-                f"```text",
+                "",
+                "### Contenido Extraído",
+                "",
+                "```text",
                 f"{data.get('text', '')}",
-                f"```",
-                f"",
+                "```",
+                "",
             ])
 
     elif plat == "SUBSTACK":
@@ -2244,17 +2307,17 @@ def generate_markdown_report(data, epistemic_audit=None, astroturf_audit=None):
             comments = int(data.get("comments_count") or 0)
             lines.extend([
                 f"## 📰 Publicación de Substack: {data.get('title')}",
-                f"",
+                "",
                 f"- **Autor:** `{data.get('author')}`",
                 f"- **URL:** [{data.get('canonical_url')}]({data.get('canonical_url')})",
                 f"- **Fecha:** `{data.get('post_date')}` | Palabras: `{data.get('word_count')}`",
                 f"- **Engagement:** {likes:,} Likes | {comments:,} Comentarios",
                 f"- **Acceso:** `{'🔒 Paywalled' if data.get('paywalled') else '🔓 Abierto'}`",
-                f"",
-                f"### Extracto / Cuerpo del Artículo",
-                f"",
+                "",
+                "### Extracto / Cuerpo del Artículo",
+                "",
                 f"{data.get('content', '')[:2500]}...",
-                f"",
+                "",
             ])
 
     elif plat == "REDDIT":
@@ -2262,16 +2325,16 @@ def generate_markdown_report(data, epistemic_audit=None, astroturf_audit=None):
             dist = data.get("subreddit_distribution", {})
             lines.extend([
                 f"## 🕵️ Dossier Forense de Usuario Reddit: /u/{data.get('username')}",
-                f"",
+                "",
                 f"- **URL:** [{data.get('url')}]({data.get('url')})",
                 f"- **Posts Indexados:** `{data.get('total_submitted_indexed')}`",
                 f"- **Entropía de Subreddits (H):** `{data.get('subreddit_entropy')} bits`",
                 f"- **Veredicto:** `{data.get('entropy_verdict')}`",
-                f"",
-                f"### Distribución de Actividad por Subreddit",
-                f"",
-                f"| Subreddit | Frecuencia | Proporción |",
-                f"| :--- | :--- | :--- |",
+                "",
+                "### Distribución de Actividad por Subreddit",
+                "",
+                "| Subreddit | Frecuencia | Proporción |",
+                "| :--- | :--- | :--- |",
             ])
             tot = max(1, data.get("total_submitted_indexed", 1))
             for sub, cnt in sorted(dist.items(), key=lambda x: x[1], reverse=True)[:10]:
@@ -2280,40 +2343,40 @@ def generate_markdown_report(data, epistemic_audit=None, astroturf_audit=None):
         elif data.get("type") == "thread":
             lines.extend([
                 f"## 👾 Hilo de Discusión en Reddit: r/{data.get('subreddit')}",
-                f"",
+                "",
                 f"- **Título:** **{data.get('title')}**",
                 f"- **Autor:** `/u/{data.get('author')}`",
                 f"- **Puntuación:** `{data.get('score', 0):,}` (Upvote Ratio: `{float(data.get('upvote_ratio', 1.0))*100:.1f}%`)",
                 f"- **Enlace:** [{data.get('permalink')}]({data.get('permalink')})",
-                f"",
-                f"### Texto Principal",
+                "",
+                "### Texto Principal",
                 f"{data.get('selftext', '*(Sin texto)*')[:1500]}",
-                f"",
+                "",
             ])
 
     elif plat == "YOUTUBE":
         lines.extend([
             f"## 📺 Telemetría de YouTube: {data.get('title')}",
-            f"",
+            "",
             f"- **Creador / Canal:** **{data.get('author')}**",
             f"- **URL:** [{data.get('url')}]({data.get('url')})",
-            f"",
-            f"### Transcripción de Audio",
+            "",
+            "### Transcripción de Audio",
             f"{data.get('transcript', '')[:2000]}...",
-            f"",
+            "",
         ])
 
     elif plat == "HACKERNEWS":
         if data.get("type") == "item":
             lines.extend([
                 f"## 🟠 Hacker News: {data.get('title')}",
-                f"",
+                "",
                 f"- **Autor:** `/u/{data.get('author')}` | Puntos: `{data.get('points')}`",
                 f"- **URL HN:** [{data.get('url')}]({data.get('url')})",
                 f"- **Enlace Externo:** {data.get('external_url', 'N/A')}",
-                f"",
+                "",
                 f"### Comentarios Destacados ({len(data.get('comments', []))} analizados)",
-                f"",
+                "",
             ])
             for c in data.get("comments", [])[:6]:
                 lines.append(f"- **{c.get('author')}** (Nivel {c.get('depth')}): {c.get('body')[:200]}")
@@ -2321,10 +2384,10 @@ def generate_markdown_report(data, epistemic_audit=None, astroturf_audit=None):
         elif data.get("type") == "user":
             lines.extend([
                 f"## 🟠 Hacker News Usuario: {data.get('username')}",
-                f"",
+                "",
                 f"- **Karma:** `{data.get('karma'):,}` | Envíos: `{data.get('submitted_count')}`",
                 f"- **Biografía:** {data.get('about', '*(Sin biografía)*')}",
-                f"",
+                "",
             ])
 
     elif plat == "BLUESKY":
@@ -2333,34 +2396,34 @@ def generate_markdown_report(data, epistemic_audit=None, astroturf_audit=None):
             metrics = data.get("metrics", {}) or {}
             lines.extend([
                 f"## 🦋 Bluesky (ATProto): @{author.get('handle')}",
-                f"",
+                "",
                 f"- **Autor:** **{author.get('displayName')}** (`@{author.get('handle')}`)",
                 f"- **Engagement:** {metrics.get('likes', 0):,} Likes | {metrics.get('reposts', 0):,} Reposts | {metrics.get('replies', 0):,} Respuestas",
                 f"- **URL:** [{data.get('url')}]({data.get('url')})",
-                f"",
-                f"### Post",
+                "",
+                "### Post",
                 f"```text\n{data.get('text', '')}\n```",
-                f"",
+                "",
             ])
         elif data.get("type") == "profile":
             lines.extend([
                 f"## 🦋 Bluesky Perfil: @{data.get('handle')}",
-                f"",
+                "",
                 f"- **Nombre:** **{data.get('displayName')}** | Posts: `{data.get('postsCount', 0):,}`",
                 f"- **Seguidores:** `{data.get('followersCount', 0):,}` | Siguiendo: `{data.get('followsCount', 0):,}`",
                 f"- **Biografía:** {data.get('description', '')}",
-                f"",
+                "",
             ])
 
     elif plat == "TELEGRAM":
         lines.extend([
             f"## ✈️ Canal de Telegram: {data.get('channel')}",
-            f"",
+            "",
             f"- **URL:** [{data.get('url')}]({data.get('url')})",
             f"- **Mensajes Extraídos:** `{data.get('total_messages')}`",
-            f"",
-            f"### Telemetría de Mensajes Recientes",
-            f"",
+            "",
+            "### Telemetría de Mensajes Recientes",
+            "",
         ])
         for idx, m in enumerate(data.get("messages", [])[:5], 1):
             lines.append(f"{idx}. `[{m.get('views')} vistas]` {m.get('text')[:250]}...")
@@ -2370,12 +2433,12 @@ def generate_markdown_report(data, epistemic_audit=None, astroturf_audit=None):
         if data.get("type") == "user_activity":
             lines.extend([
                 f"## 🐙 Actividad Pública de Desarrollador: @{data.get('username')}",
-                f"",
+                "",
                 f"- **Eventos Recientes Indexados:** `{data.get('total_events')}`",
                 f"- **Perfil:** [{data.get('url')}]({data.get('url')})",
-                f"",
-                f"### Historial Cronológico",
-                f"",
+                "",
+                "### Historial Cronológico",
+                "",
             ])
             for ev in data.get("events", [])[:8]:
                 lines.append(f"- `[{ev.get('date')[:10]}]` [{ev.get('title')}]({ev.get('link')})")
@@ -2383,9 +2446,9 @@ def generate_markdown_report(data, epistemic_audit=None, astroturf_audit=None):
         elif data.get("type") == "repo_commits":
             lines.extend([
                 f"## 🐙 Historial de Commits: {data.get('owner')}/{data.get('repo')}",
-                f"",
+                "",
                 f"Total de commits indexados: **{data.get('total_commits')}**",
-                f"",
+                "",
             ])
             for c in data.get("commits", [])[:8]:
                 lines.append(f"- `[{c.get('date')[:10]}]` **{c.get('author')}**: {c.get('commit')}")
@@ -2395,42 +2458,42 @@ def generate_markdown_report(data, epistemic_audit=None, astroturf_audit=None):
         metrics = data.get("metrics", {})
         lines.extend([
             f"## 🐘 Fediverse / Mastodon ({data.get('instance')})",
-            f"",
+            "",
             f"- **Autor:** `@{data.get('author')}`",
             f"- **URL:** [{data.get('url')}]({data.get('url')})",
             f"- **Engagement:** {metrics.get('favourites', 0)} Likes | {metrics.get('reblogs', 0)} Boosts | {metrics.get('replies', 0)} Respuestas",
-            f"",
-            f"### Toot",
+            "",
+            "### Toot",
             f"{data.get('content', '')}",
-            f"",
+            "",
         ])
 
     elif plat in ("POLYMARKET", "MANIFOLD"):
         prob_str = f"{float(data.get('probability', 0.5))*100:.1f}%" if data.get("probability") is not None else "Multi-resultado"
         lines.extend([
             f"## 🎲 Mercado de Predicción ({plat}): {data.get('title')}",
-            f"",
+            "",
             f"- **Probabilidad Implícita:** `{prob_str}`",
             f"- **Volumen:** `${float(data.get('volume', 0)):,.2f}`",
             f"- **URL:** [{data.get('url')}]({data.get('url')})",
-            f"",
-            f"### Resumen de Mercado",
+            "",
+            "### Resumen de Mercado",
             f"{data.get('content', '')}",
-            f"",
+            "",
         ])
 
     elif plat == "WIKIPEDIA":
         lines.extend([
             f"## 📖 Auditoría de Wikipedia: {data.get('title')} ({data.get('lang')}.wikipedia.org)",
-            f"",
+            "",
             f"- **Revisiones Indexadas:** `{data.get('total_revisions_indexed')}` | Reversiones: `{data.get('revert_count')}`",
             f"- **Índice de Guerra de Edición:** `{data.get('edit_war_index') * 100:.1f}%`",
             f"- **Entropía de Editores:** `{data.get('editor_entropy')} bits`",
             f"- **Veredicto Forense:** `{data.get('verdict')}`",
             f"- **URL:** [{data.get('url')}]({data.get('url')})",
-            f"",
-            f"### Editores Principales",
-            f"",
+            "",
+            "### Editores Principales",
+            "",
         ])
         for ed, cnt in data.get("top_editors", []):
             lines.append(f"- **{ed}**: {cnt} revisiones")
@@ -2439,102 +2502,102 @@ def generate_markdown_report(data, epistemic_audit=None, astroturf_audit=None):
     # Auditoría Forense de Astroturfing
     if astroturf_audit and astroturf_audit.get("verdict"):
         lines.extend([
-            f"---",
-            f"",
-            f"## 🤖 Auditoría de Astroturfing & Shilling (Jaccard N-Grams)",
-            f"",
+            "---",
+            "",
+            "## 🤖 Auditoría de Astroturfing & Shilling (Jaccard N-Grams)",
+            "",
             f"- **Veredicto Forense:** `{astroturf_audit.get('verdict')}`",
             f"- **Índice de Riesgo Astroturf:** `{astroturf_audit.get('astroturf_risk_score') * 100:.1f}%`",
             f"- **Concentración de Autores:** `{astroturf_audit.get('author_concentration') * 100:.1f}%`",
             f"- **Pares de Comentarios Cuasi-Idénticos:** `{astroturf_audit.get('duplicate_clusters')}`",
-            f"",
+            "",
         ])
 
     # Auditoría Epistemológica
     if epistemic_audit:
         c = epistemic_audit.get("counts", {})
         lines.extend([
-            f"---",
-            f"",
-            f"## ⚖️ Matriz de Auditoría Epistemológica C5-REAL",
-            f"",
+            "---",
+            "",
+            "## ⚖️ Matriz de Auditoría Epistemológica C5-REAL",
+            "",
             f"- **Ratio de Señal/Ruido (SNR):** `{epistemic_audit.get('signal_ratio') * 100:.1f}%`",
             f"- **Hechos Verificados:** `{c.get('hechos_verificados')}`",
             f"- **Evidencia Experimental & Telemetría:** `{c.get('evidencia_experimental')}`",
             f"- **Modelos & Doctrina:** `{c.get('modelos_doctrina')}`",
             f"- **Especulación & Sesgo / Falsa Causalidad:** `{c.get('especulacion_sesgo')}`",
-            f"",
+            "",
         ])
 
     # Análisis de Dispersión Léxica
     lexical = data.get("lexical_dispersion")
     if lexical:
         lines.extend([
-            f"---",
-            f"",
-            f"## 📚 Dispersión Léxica & Entropía de Vocabulario",
-            f"",
+            "---",
+            "",
+            "## 📚 Dispersión Léxica & Entropía de Vocabulario",
+            "",
             f"- **Tokens Totales:** `{lexical.get('total_tokens')}`",
             f"- **Vocabulario Único:** `{lexical.get('vocabulary')}`",
             f"- **Densidad Léxica:** `{lexical.get('lexical_density') * 100:.1f}%`",
             f"- **Ratio Hapax Legomena (Unicidad):** `{lexical.get('hapax_ratio') * 100:.1f}%`",
             f"- **Diagnóstico:** `{lexical.get('verdict')}`",
-            f"",
+            "",
         ])
 
     # Análisis de Dinámica Temporal
     temporal = data.get("temporal_forensics")
     if temporal:
         lines.extend([
-            f"---",
-            f"",
-            f"## ⏱️ Dinámica Temporal & Ráfagas (CIB Detection)",
-            f"",
+            "---",
+            "",
+            "## ⏱️ Dinámica Temporal & Ráfagas (CIB Detection)",
+            "",
             f"- **Veredicto Temporal:** `{temporal.get('verdict')}`",
             f"- **Índice de Burstiness (B):** `{temporal.get('burstiness')}`",
             f"- **Factor de Fano:** `{temporal.get('fano_factor')}`",
             f"- **Ráfagas Coordinadas (<=15s):** `{temporal.get('coordinated_clusters')}`",
             f"- **Intervalo Medio entre Llegadas:** `{temporal.get('mean_delta_sec')}s`",
-            f"",
+            "",
         ])
 
     # Análisis de Sentimiento y Afecto
     sentiment = data.get("sentiment_affect")
     if sentiment:
         lines.extend([
-            f"---",
-            f"",
-            f"## 🎭 Análisis de Sentimiento & Volatilidad Emocional",
-            f"",
+            "---",
+            "",
+            "## 🎭 Análisis de Sentimiento & Volatilidad Emocional",
+            "",
             f"- **Veredicto de Tono:** `{sentiment.get('verdict')}`",
             f"- **Polaridad Media:** `{sentiment.get('mean_polarity') * 100:+.1f}%`",
             f"- **Volatilidad Emocional:** `{sentiment.get('emotional_volatility')}`",
             f"- **Alerta de Indignación Polarizada:** `{'SÍ' if sentiment.get('outrage_flag') else 'NO'}`",
-            f"",
+            "",
         ])
 
     # Sello Criptográfico Merkle
     merkle_seal = data.get("merkle_seal")
     if merkle_seal:
         lines.extend([
-            f"---",
-            f"",
-            f"## 🔒 Sello Criptográfico de Evidencia (Merkle Attestation)",
-            f"",
+            "---",
+            "",
+            "## 🔒 Sello Criptográfico de Evidencia (Merkle Attestation)",
+            "",
             f"- **Merkle Root:** `{merkle_seal.get('merkle_root')}`",
             f"- **Campos Sellados:** `{merkle_seal.get('leaf_count')}`",
             f"- **Timestamp de Sello:** `{merkle_seal.get('sealed_at')}`",
-            f"",
+            "",
         ])
 
     # Métricas de Centralidad y Actores Clave
     centrality = data.get("network_centrality")
     if centrality:
         lines.extend([
-            f"---",
-            f"",
-            f"## 🌐 Centralidad de Red & Actores Clave (PageRank & Degree)",
-            f"",
+            "---",
+            "",
+            "## 🌐 Centralidad de Red & Actores Clave (PageRank & Degree)",
+            "",
         ])
         for inf in centrality.get("top_influencers", [])[:5]:
             lines.append(f"- **{inf['node']}**: PageRank `{inf['score']:.5f}` | In-Degree `{inf['in_degree']}`")
@@ -2544,14 +2607,14 @@ def generate_markdown_report(data, epistemic_audit=None, astroturf_audit=None):
     co_actions = data.get("coordinated_actions")
     if co_actions:
         lines.extend([
-            f"---",
-            f"",
-            f"## 🤝 Matriz de Acción Coordinada (CIB Co-Occurrence)",
-            f"",
+            "---",
+            "",
+            "## 🤝 Matriz de Acción Coordinada (CIB Co-Occurrence)",
+            "",
             f"- **Veredicto de Sincronización:** `{co_actions.get('verdict')}`",
             f"- **Score de Sincronización CIB:** `{co_actions.get('cib_synchronization_score') * 100:.1f}%`",
             f"- **Pares Sincronizados:** `{co_actions.get('total_synchronized_pairs')}`",
-            f"",
+            "",
         ])
         for p in co_actions.get("co_actions", [])[:5]:
             lines.append(f"- **@{p['actor_a']}** ⟷ **@{p['actor_b']}**: `{p['co_occurrences']}` co-ocurrencias en ráfaga")
@@ -2688,12 +2751,49 @@ def generate_csv_report(data_list):
     return out.getvalue()
 
 
-def main():
+def _write_output(path, content):
+    """Replace a completed output atomically, retaining the old file on failure."""
+    target = Path(path).expanduser()
+    fd, temporary = tempfile.mkstemp(prefix=f".{target.name}.", dir=target.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(content)
+        os.replace(temporary, target)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"Duplicate JSON key: {key}")
+        result[key] = value
+    return result
+
+
+def _verify_file(path):
+    try:
+        with open(os.path.expanduser(path), encoding="utf-8") as stream:
+            data = json.load(stream, object_pairs_hook=_unique_object)
+        documents = data if isinstance(data, list) else [data]
+        if not documents or not all(verify_merkle_seal(item) for item in documents):
+            raise ValueError("Invalid, modified, unsupported or missing Merkle seal")
+    except (OSError, ValueError, TypeError) as exc:
+        print(f"[!] Verification failed: {exc}", file=sys.stderr)
+        return 1
+    print(f"Verified {len(documents)} evidence document(s) ({MERKLE_ALGORITHM}).")
+    return 0
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Suite Soberana de Inteligencia Social (SOCINT C5-REAL): Extracción omnivectorial sin API de pago en 11 plataformas."
     )
-    parser.add_argument("--url", "-u", type=str, help="URL de la publicación, hilo, perfil o mercado a investigar.")
-    parser.add_argument("--batch", "-b", type=str, help="Archivo con lista de URLs a procesar en lote.")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--url", "-u", type=str, help="URL de la publicación, hilo, perfil o mercado a investigar.")
+    mode.add_argument("--batch", "-b", type=str, help="Archivo con lista de URLs a procesar en lote.")
     parser.add_argument("--platform", "-p", choices=[
         "auto", "x", "substack", "reddit", "youtube", "hackernews",
         "bluesky", "telegram", "github", "mastodon", "prediction", "wikipedia"
@@ -2712,25 +2812,31 @@ def main():
     parser.add_argument("--centrality-check", action="store_true", help="Calcular métricas de centralidad y PageRank en el grafo de actores.")
     parser.add_argument("--cib-matrix", action="store_true", help="Analizar sincronización temporal y co-ocurrencia de pares de cuentas sospechosas.")
     parser.add_argument("--export-stix", type=str, help="Exportar paquete de inteligencia de amenazas en formato STIX 2.1 JSON.")
-    parser.add_argument("--pivot", type=str, help="Generar dossier de investigación unificada para un handle a través de las 11 plataformas.")
+    mode.add_argument("--pivot", type=str, help="Generar dossier de investigación unificada para un handle a través de las 11 plataformas.")
     parser.add_argument("--burst-check", action="store_true", help="Auditar dinámica temporal de comentarios para detectar bots periódicos o ráfagas CIB.")
     parser.add_argument("--lexical-check", action="store_true", help="Calcular densidad léxica y ratio de Hapax Legomena contra texto sintético.")
     parser.add_argument("--sentiment-check", action="store_true", help="Calcular polaridad y volatilidad emocional en comentarios.")
     parser.add_argument("--merkle-seal", action="store_true", help="Sellar evidencia con raíz criptográfica de Merkle (tamper-evidence).")
     parser.add_argument("--save-vault", action="store_true", help="Almacenar registro en SQLite WAL vault.")
-    parser.add_argument("--vault-stats", action="store_true", help="Consultar estadísticas y telemetría de la bóveda SQLite.")
-    parser.add_argument("--vault-query", type=str, help="Ejecutar consulta SELECT en la bóveda SQLite.")
+    mode.add_argument("--vault-stats", action="store_true", help="Consultar estadísticas y telemetría de la bóveda SQLite.")
+    mode.add_argument("--vault-query", type=str, help="Ejecutar consulta SELECT en la bóveda SQLite.")
     parser.add_argument("--vault-db", type=str, default=DEFAULT_DB_PATH, help="Ruta de base de datos SQLite WAL.")
 
-    args = parser.parse_args()
+    mode.add_argument("--verify", metavar="JSON_FILE", help="Verify a v2 sealed JSON document or batch offline.")
+    args = parser.parse_args(argv)
+    if args.limit < 1 or args.depth < 0:
+        parser.error("--limit must be positive and --depth must be non-negative")
+    if args.verify:
+        return _verify_file(args.verify)
 
-    if args.vault_stats:
-        print(vault_stats(args.vault_db))
-        return
-
-    if args.vault_query:
-        print(vault_query(args.vault_query, args.vault_db))
-        return
+    if args.vault_stats or args.vault_query:
+        try:
+            print(vault_stats(args.vault_db) if args.vault_stats
+                  else vault_query(args.vault_query, args.vault_db))
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            print(f"[!] Vault error: {exc}", file=sys.stderr)
+            return 1
+        return 0
 
     if args.pivot:
         dossier = IdentityPivotEngine.generate_dossier_targets(args.pivot)
@@ -2742,265 +2848,271 @@ def main():
                 print(f"  [{t['platform'].upper():<12}] {t['candidate_url']}")
         return
 
-    if not args.url and not args.batch:
-        parser.print_help()
-        sys.exit(1)
-
-    urls_to_process = []
     if args.batch:
-        batch_path = os.path.expanduser(args.batch)
-        if not os.path.exists(batch_path):
-            print(f"[!] Error: Archivo batch no encontrado: {batch_path}", file=sys.stderr)
-            sys.exit(1)
-        with open(batch_path, "r", encoding="utf-8") as bf:
-            urls_to_process = [line.strip() for line in bf if line.strip() and not line.startswith("#")]
+        try:
+            with open(os.path.expanduser(args.batch), encoding="utf-8") as stream:
+                urls_to_process = [line.strip() for line in stream
+                                   if line.strip() and not line.lstrip().startswith("#")]
+        except (OSError, UnicodeError) as exc:
+            print(f"[!] Cannot read batch: {exc}", file=sys.stderr)
+            return 1
     else:
         urls_to_process = [args.url.strip()]
+    if not urls_to_process:
+        parser.error("No targets found in batch")
+    if len(urls_to_process) > 1 and (args.format == "html" or any((
+        args.export_stix, args.export_dot, args.export_mermaid, args.export_gexf
+    ))):
+        parser.error("HTML and graph/STIX file exports require a single target")
 
+    failures = 0
+    extracted_items = []
     all_reports = []
     extracted_items_for_csv = []
 
     for target_url in urls_to_process:
-        platform = args.platform
-        if platform == "auto":
-            if any(k in target_url for k in ["twitter.com", "x.com", "fxtwitter.com"]):
-                platform = "x"
-            elif "substack.com" in target_url or "/p/" in target_url:
-                platform = "substack"
-            elif any(target_url.startswith(p) for p in ["r/", "u/"]) or "reddit.com" in target_url:
-                platform = "reddit"
-            elif any(k in target_url for k in ["youtube.com", "youtu.be"]):
-                platform = "youtube"
-            elif any(k in target_url for k in ["news.ycombinator.com", "hn:"]):
-                platform = "hackernews"
-            elif "bsky.app" in target_url:
-                platform = "bluesky"
-            elif any(k in target_url for k in ["t.me", "telegram.me"]):
-                platform = "telegram"
-            elif "github.com" in target_url:
-                platform = "github"
-            elif any(k in target_url for k in ["polymarket.com", "manifold.markets"]):
-                platform = "prediction"
-            elif "wikipedia.org" in target_url:
-                platform = "wikipedia"
-            elif re.search(r"https?://[^/]+/@", target_url):
-                platform = "mastodon"
-            else:
-                print(f"[!] Advertencia: No se pudo auto-detectar plataforma para: {target_url}", file=sys.stderr)
-                continue
-
-        extracted_data = None
-        text_for_audit = ""
-        comments_for_astroturf = []
-
-        if platform == "x":
-            kind, user, tweet_id = XAdapter.parse_url(target_url)
-            if kind == "profile":
-                extracted_data = XAdapter.fetch_profile(user)
-                text_for_audit = extracted_data.get("description", "")
-            elif kind == "tweet" and tweet_id:
-                if args.unfold:
-                    extracted_data = XAdapter.unfold_thread(user, tweet_id)
+        try:
+            platform = args.platform
+            if platform == "auto":
+                if any(k in target_url for k in ["twitter.com", "x.com", "fxtwitter.com"]):
+                    platform = "x"
+                elif "substack.com" in target_url or "/p/" in target_url:
+                    platform = "substack"
+                elif any(target_url.startswith(p) for p in ["r/", "u/"]) or "reddit.com" in target_url:
+                    platform = "reddit"
+                elif any(k in target_url for k in ["youtube.com", "youtu.be"]):
+                    platform = "youtube"
+                elif any(k in target_url for k in ["news.ycombinator.com", "hn:"]):
+                    platform = "hackernews"
+                elif "bsky.app" in target_url:
+                    platform = "bluesky"
+                elif any(k in target_url for k in ["t.me", "telegram.me"]):
+                    platform = "telegram"
+                elif "github.com" in target_url:
+                    platform = "github"
+                elif any(k in target_url for k in ["polymarket.com", "manifold.markets"]):
+                    platform = "prediction"
+                elif "wikipedia.org" in target_url:
+                    platform = "wikipedia"
+                elif re.search(r"https?://[^/]+/@", target_url):
+                    platform = "mastodon"
                 else:
-                    extracted_data = XAdapter.fetch_tweet(user, tweet_id)
-                text_for_audit = extracted_data.get("text", "")
+                    raise ValueError(f"Cannot detect platform for: {target_url}")
 
-        elif platform == "substack":
-            sub_info = SubstackAdapter.parse_url(target_url)
-            if sub_info:
-                if sub_info["type"] == "post":
-                    extracted_data = SubstackAdapter.fetch_post(sub_info["domain"], sub_info["slug"])
-                    text_for_audit = extracted_data.get("content", "")
-                    comments_for_astroturf = extracted_data.get("comments", [])
-                else:
-                    if args.audit_pods:
-                        extracted_data = SubstackAdapter.audit_recommendation_network(sub_info["domain"])
-                    else:
-                        extracted_data = SubstackAdapter.fetch_publication_archive(sub_info["domain"], limit=args.limit)
+            extracted_data = None
+            text_for_audit = ""
+            comments_for_astroturf = []
 
-        elif platform == "reddit":
-            red_info = RedditAdapter.parse_url(target_url)
-            if red_info:
-                if red_info["type"] == "user":
-                    extracted_data = RedditAdapter.fetch_user_dossier(red_info["username"], limit=args.limit)
-                    text_for_audit = " ".join(p.get("title", "") for p in extracted_data.get("recent_posts", []))
-                elif red_info["type"] == "thread":
-                    extracted_data = RedditAdapter.fetch_thread(red_info["subreddit"], red_info["post_id"], depth=args.depth, comment_limit=args.limit)
-                    text_for_audit = (extracted_data.get("selftext") or "") + "\n" + "\n".join(
-                        c.get("body", "") for c in extracted_data.get("comments", [])
-                    )
-                    comments_for_astroturf = extracted_data.get("comments", [])
-                elif red_info["type"] == "subreddit":
-                    if args.search:
-                        extracted_data = RedditAdapter.search_subreddit(red_info["subreddit"], args.search, limit=args.limit)
-                    else:
-                        extracted_data = RedditAdapter.fetch_subreddit(red_info["subreddit"], limit=args.limit)
-
-        elif platform == "youtube":
-            yt_info = YouTubeAdapter.parse_url(target_url)
-            if yt_info:
-                extracted_data = YouTubeAdapter.fetch_video(yt_info["video_id"])
-                text_for_audit = extracted_data.get("transcript", "")
-
-        elif platform == "hackernews":
-            hn_info = HackerNewsAdapter.parse_url(target_url)
-            if hn_info:
-                if hn_info["type"] == "item":
-                    extracted_data = HackerNewsAdapter.fetch_item(hn_info["item_id"])
-                    text_for_audit = extracted_data.get("text", "") + "\n" + "\n".join(c.get("body", "") for c in extracted_data.get("comments", []))
-                    comments_for_astroturf = extracted_data.get("comments", [])
-                elif hn_info["type"] == "user":
-                    extracted_data = HackerNewsAdapter.fetch_user(hn_info["username"])
-                    text_for_audit = extracted_data.get("about", "")
-
-        elif platform == "bluesky":
-            bsky_info = BlueskyAdapter.parse_url(target_url)
-            if bsky_info:
-                if bsky_info["type"] == "post":
-                    extracted_data = BlueskyAdapter.fetch_post(bsky_info["handle"], bsky_info["rkey"])
-                    text_for_audit = extracted_data.get("text", "")
-                elif bsky_info["type"] == "profile":
-                    extracted_data = BlueskyAdapter.fetch_profile(bsky_info["handle"])
+            if platform == "x":
+                kind, user, tweet_id = XAdapter.parse_url(target_url)
+                if kind == "profile":
+                    extracted_data = XAdapter.fetch_profile(user)
                     text_for_audit = extracted_data.get("description", "")
+                elif kind == "tweet" and tweet_id:
+                    if args.unfold:
+                        extracted_data = XAdapter.unfold_thread(user, tweet_id)
+                    else:
+                        extracted_data = XAdapter.fetch_tweet(user, tweet_id)
+                    text_for_audit = extracted_data.get("text", "")
 
-        elif platform == "telegram":
-            tg_info = TelegramAdapter.parse_url(target_url)
-            if tg_info:
-                extracted_data = TelegramAdapter.fetch_channel(tg_info["channel"], tg_info.get("post_id"))
-                text_for_audit = extracted_data.get("text", "")
+            elif platform == "substack":
+                sub_info = SubstackAdapter.parse_url(target_url)
+                if sub_info:
+                    if sub_info["type"] == "post":
+                        extracted_data = SubstackAdapter.fetch_post(sub_info["domain"], sub_info["slug"])
+                        text_for_audit = extracted_data.get("content", "")
+                        comments_for_astroturf = extracted_data.get("comments", [])
+                    else:
+                        if args.audit_pods:
+                            extracted_data = SubstackAdapter.audit_recommendation_network(sub_info["domain"])
+                        else:
+                            extracted_data = SubstackAdapter.fetch_publication_archive(sub_info["domain"], limit=args.limit)
 
-        elif platform == "github":
-            gh_info = GitHubAdapter.parse_url(target_url)
-            if gh_info:
-                if gh_info["type"] == "user":
-                    extracted_data = GitHubAdapter.fetch_user_activity(gh_info["username"])
-                else:
-                    extracted_data = GitHubAdapter.fetch_repo_feed(gh_info["owner"], gh_info["repo"])
-                text_for_audit = extracted_data.get("text", "")
+            elif platform == "reddit":
+                red_info = RedditAdapter.parse_url(target_url)
+                if red_info:
+                    if red_info["type"] == "user":
+                        extracted_data = RedditAdapter.fetch_user_dossier(red_info["username"], limit=args.limit)
+                        text_for_audit = " ".join(p.get("title", "") for p in extracted_data.get("recent_posts", []))
+                    elif red_info["type"] == "thread":
+                        extracted_data = RedditAdapter.fetch_thread(red_info["subreddit"], red_info["post_id"], depth=args.depth, comment_limit=args.limit)
+                        text_for_audit = (extracted_data.get("selftext") or "") + "\n" + "\n".join(
+                            c.get("body", "") for c in extracted_data.get("comments", [])
+                        )
+                        comments_for_astroturf = extracted_data.get("comments", [])
+                    elif red_info["type"] == "subreddit":
+                        if args.search:
+                            extracted_data = RedditAdapter.search_subreddit(red_info["subreddit"], args.search, limit=args.limit)
+                        else:
+                            extracted_data = RedditAdapter.fetch_subreddit(red_info["subreddit"], limit=args.limit)
 
-        elif platform == "mastodon":
-            masto_info = MastodonAdapter.parse_url(target_url)
-            if masto_info:
-                extracted_data = MastodonAdapter.fetch_status(masto_info["instance"], masto_info["status_id"])
-                text_for_audit = extracted_data.get("content", "")
+            elif platform == "youtube":
+                yt_info = YouTubeAdapter.parse_url(target_url)
+                if yt_info:
+                    extracted_data = YouTubeAdapter.fetch_video(yt_info["video_id"])
+                    text_for_audit = extracted_data.get("transcript", "")
 
-        elif platform == "prediction":
-            pred_info = PredictionMarketAdapter.parse_url(target_url)
-            if pred_info:
-                if pred_info["platform"] == "polymarket":
-                    extracted_data = PredictionMarketAdapter.fetch_polymarket(pred_info["slug"])
-                else:
-                    extracted_data = PredictionMarketAdapter.fetch_manifold(pred_info["slug"])
-                text_for_audit = extracted_data.get("content", "")
+            elif platform == "hackernews":
+                hn_info = HackerNewsAdapter.parse_url(target_url)
+                if hn_info:
+                    if hn_info["type"] == "item":
+                        extracted_data = HackerNewsAdapter.fetch_item(hn_info["item_id"])
+                        text_for_audit = extracted_data.get("text", "") + "\n" + "\n".join(c.get("body", "") for c in extracted_data.get("comments", []))
+                        comments_for_astroturf = extracted_data.get("comments", [])
+                    elif hn_info["type"] == "user":
+                        extracted_data = HackerNewsAdapter.fetch_user(hn_info["username"])
+                        text_for_audit = extracted_data.get("about", "")
 
-        elif platform == "wikipedia":
-            wiki_info = WikipediaAdapter.parse_url(target_url)
-            if wiki_info:
-                extracted_data = WikipediaAdapter.fetch_revisions(wiki_info["lang"], wiki_info["title"])
-                text_for_audit = extracted_data.get("content", "")
+            elif platform == "bluesky":
+                bsky_info = BlueskyAdapter.parse_url(target_url)
+                if bsky_info:
+                    if bsky_info["type"] == "post":
+                        extracted_data = BlueskyAdapter.fetch_post(bsky_info["handle"], bsky_info["rkey"])
+                        text_for_audit = extracted_data.get("text", "")
+                    elif bsky_info["type"] == "profile":
+                        extracted_data = BlueskyAdapter.fetch_profile(bsky_info["handle"])
+                        text_for_audit = extracted_data.get("description", "")
 
-        if not extracted_data:
-            print(f"[!] Error procesando objetivo: {target_url}", file=sys.stderr)
-            continue
+            elif platform == "telegram":
+                tg_info = TelegramAdapter.parse_url(target_url)
+                if tg_info:
+                    extracted_data = TelegramAdapter.fetch_channel(tg_info["channel"], tg_info.get("post_id"))
+                    text_for_audit = extracted_data.get("text", "")
 
-        epistemic_audit = None
-        if text_for_audit.strip():
-            epistemic_audit = EpistemicClassifier.classify_text(text_for_audit)
-            extracted_data["epistemic_audit"] = epistemic_audit
+            elif platform == "github":
+                gh_info = GitHubAdapter.parse_url(target_url)
+                if gh_info:
+                    if gh_info["type"] == "user":
+                        extracted_data = GitHubAdapter.fetch_user_activity(gh_info["username"])
+                    else:
+                        extracted_data = GitHubAdapter.fetch_repo_feed(gh_info["owner"], gh_info["repo"])
+                    text_for_audit = extracted_data.get("text", "")
 
-        astroturf_audit = None
-        if comments_for_astroturf:
-            astroturf_audit = AstroturfDetector.analyze_comments(comments_for_astroturf)
-            extracted_data["astroturf_audit"] = astroturf_audit
+            elif platform == "mastodon":
+                masto_info = MastodonAdapter.parse_url(target_url)
+                if masto_info:
+                    extracted_data = MastodonAdapter.fetch_status(masto_info["instance"], masto_info["status_id"])
+                    text_for_audit = extracted_data.get("content", "")
 
-        if args.save_vault:
-            rec_id = save_to_vault(extracted_data, args.vault_db)
-            extracted_data["vault_record_id"] = rec_id
+            elif platform == "prediction":
+                pred_info = PredictionMarketAdapter.parse_url(target_url)
+                if pred_info:
+                    if pred_info["platform"] == "polymarket":
+                        extracted_data = PredictionMarketAdapter.fetch_polymarket(pred_info["slug"])
+                    else:
+                        extracted_data = PredictionMarketAdapter.fetch_manifold(pred_info["slug"])
+                    text_for_audit = extracted_data.get("content", "")
 
-        if comments_for_astroturf:
-            ts_list = [
-                c.get("created_utc") or c.get("timestamp")
-                for c in comments_for_astroturf
-                if (c.get("created_utc") or c.get("timestamp")) is not None
-            ]
-            if ts_list:
-                extracted_data["temporal_forensics"] = TemporalForensics.analyze_timestamps(ts_list)
+            elif platform == "wikipedia":
+                wiki_info = WikipediaAdapter.parse_url(target_url)
+                if wiki_info:
+                    extracted_data = WikipediaAdapter.fetch_revisions(wiki_info["lang"], wiki_info["title"])
+                    text_for_audit = extracted_data.get("content", "")
 
-        if text_for_audit.strip():
-            extracted_data["lexical_dispersion"] = LexicalDispersion.analyze_text(text_for_audit)
+            if not extracted_data or extracted_data.get("error"):
+                raise ValueError(f"Extraction failed for {target_url}: {extracted_data}")
 
-        if comments_for_astroturf:
-            extracted_data["sentiment_affect"] = SentimentAffectEngine.analyze_thread(comments_for_astroturf)
+            epistemic_audit = None
+            if text_for_audit.strip():
+                epistemic_audit = EpistemicClassifier.classify_text(text_for_audit)
+                extracted_data["epistemic_audit"] = epistemic_audit
 
-        merkle_root = compute_merkle_root(extracted_data)
-        extracted_data["merkle_seal"] = {
-            "merkle_root": merkle_root,
-            "leaf_count": len(extracted_data),
-            "sealed_at": datetime.now(timezone.utc).isoformat()
-        }
+            astroturf_audit = None
+            if comments_for_astroturf:
+                astroturf_audit = AstroturfDetector.analyze_comments(comments_for_astroturf)
+                extracted_data["astroturf_audit"] = astroturf_audit
 
-        actor_network = None
-        if args.network or args.centrality_check or args.export_mermaid or args.export_dot or args.export_gexf or args.format == "html":
-            actor_network = ActorNetwork.extract_from_data(extracted_data)
-            extracted_data["actor_network"] = actor_network.to_dict()
+            if comments_for_astroturf:
+                ts_list = [
+                    c.get("created_utc") or c.get("timestamp")
+                    for c in comments_for_astroturf
+                    if (c.get("created_utc") or c.get("timestamp")) is not None
+                ]
+                if ts_list:
+                    extracted_data["temporal_forensics"] = TemporalForensics.analyze_timestamps(ts_list)
 
-        if (args.centrality_check or args.network) and actor_network:
-            extracted_data["network_centrality"] = actor_network.compute_centrality()
+            if text_for_audit.strip():
+                extracted_data["lexical_dispersion"] = LexicalDispersion.analyze_text(text_for_audit)
 
-        if args.cib_matrix and comments_for_astroturf:
-            extracted_data["coordinated_actions"] = CoordinatedActionMatrix.analyze_co_actions(comments_for_astroturf)
+            if comments_for_astroturf:
+                extracted_data["sentiment_affect"] = SentimentAffectEngine.analyze_thread(comments_for_astroturf)
 
-        if args.export_stix:
-            stix_bundle = StixThreatIntel.generate_bundle(
-                extracted_data,
-                astroturf_audit,
-                extracted_data.get("temporal_forensics"),
-                extracted_data.get("sentiment_affect")
-            )
-            with open(os.path.expanduser(args.export_stix), "w", encoding="utf-8") as sf:
-                json.dump(stix_bundle, sf, indent=2, ensure_ascii=False)
-            print(f"[✓] Bundle STIX 2.1 exportado en: {args.export_stix}")
+            actor_network = None
+            if args.network or args.centrality_check or args.export_mermaid or args.export_dot or args.export_gexf or args.format == "html":
+                actor_network = ActorNetwork.extract_from_data(extracted_data)
+                extracted_data["actor_network"] = actor_network.to_dict()
 
-        if args.export_mermaid and actor_network:
-            with open(os.path.expanduser(args.export_mermaid), "w", encoding="utf-8") as mf:
-                mf.write(actor_network.to_mermaid())
-            print(f"[✓] Grafo Mermaid exportado en: {args.export_mermaid}")
+            if (args.centrality_check or args.network) and actor_network:
+                extracted_data["network_centrality"] = actor_network.compute_centrality()
 
-        if args.export_dot and actor_network:
-            with open(os.path.expanduser(args.export_dot), "w", encoding="utf-8") as df:
-                df.write(actor_network.to_dot())
-            print(f"[✓] Grafo Graphviz DOT exportado en: {args.export_dot}")
+            if args.cib_matrix and comments_for_astroturf:
+                extracted_data["coordinated_actions"] = CoordinatedActionMatrix.analyze_co_actions(comments_for_astroturf)
 
-        if args.export_gexf and actor_network:
-            with open(os.path.expanduser(args.export_gexf), "w", encoding="utf-8") as gf:
-                gf.write(actor_network.to_gexf())
-            print(f"[✓] Grafo Gephi GEXF exportado en: {args.export_gexf}")
+            if args.save_vault:
+                extracted_data["vault_record_id"] = str(uuid.uuid4())
+            extracted_data = seal_evidence(extracted_data)
+            if args.save_vault:
+                save_to_vault(extracted_data, args.vault_db)
 
-        if args.format == "json":
-            all_reports.append(json.dumps(extracted_data, indent=2, ensure_ascii=False))
-        elif args.format == "html":
-            all_reports.append(generate_html_report(extracted_data, epistemic_audit, astroturf_audit, actor_network))
-        elif args.format == "csv":
-            extracted_items_for_csv.append(extracted_data)
-        else:
-            rep = generate_markdown_report(extracted_data, epistemic_audit, astroturf_audit)
-            if args.network and actor_network:
-                rep += f"\n\n## 🕸️ Grafo de Interacciones (Mermaid)\n\n```mermaid\n{actor_network.to_mermaid()}\n```\n"
-            all_reports.append(rep)
+            if args.export_stix:
+                stix_bundle = StixThreatIntel.generate_bundle(
+                    extracted_data,
+                    astroturf_audit,
+                    extracted_data.get("temporal_forensics"),
+                    extracted_data.get("sentiment_affect")
+                )
+                _write_output(args.export_stix, json.dumps(stix_bundle, indent=2, ensure_ascii=False))
+                print(f"[✓] Bundle STIX 2.1 exportado en: {args.export_stix}", file=sys.stderr)
 
-    if args.format == "csv":
+            if args.export_mermaid and actor_network:
+                _write_output(args.export_mermaid, actor_network.to_mermaid())
+                print(f"[✓] Grafo Mermaid exportado en: {args.export_mermaid}", file=sys.stderr)
+
+            if args.export_dot and actor_network:
+                _write_output(args.export_dot, actor_network.to_dot())
+                print(f"[✓] Grafo Graphviz DOT exportado en: {args.export_dot}", file=sys.stderr)
+
+            if args.export_gexf and actor_network:
+                _write_output(args.export_gexf, actor_network.to_gexf())
+                print(f"[✓] Grafo Gephi GEXF exportado en: {args.export_gexf}", file=sys.stderr)
+
+            if args.format == "json":
+                extracted_items.append(extracted_data)
+            elif args.format == "html":
+                all_reports.append(generate_html_report(extracted_data, epistemic_audit, astroturf_audit, actor_network))
+            elif args.format == "csv":
+                extracted_items_for_csv.append(extracted_data)
+            else:
+                rep = generate_markdown_report(extracted_data, epistemic_audit, astroturf_audit)
+                if args.network and actor_network:
+                    rep += f"\n\n## 🕸️ Grafo de Interacciones (Mermaid)\n\n```mermaid\n{actor_network.to_mermaid()}\n```\n"
+                all_reports.append(rep)
+
+        except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
+            failures += 1
+            print(f"[!] {target_url}: {exc}", file=sys.stderr)
+
+    if failures == len(urls_to_process):
+        return 1
+    if args.format == "json":
+        payload = extracted_items if args.batch else extracted_items[0]
+        final_output = json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False)
+    elif args.format == "csv":
         final_output = generate_csv_report(extracted_items_for_csv)
     else:
         final_output = "\n\n---\n\n".join(all_reports)
 
     if args.output:
-        out_path = os.path.expanduser(args.output)
-        with open(out_path, "w", encoding="utf-8") as f:
-            f.write(final_output)
-        print(f"[✓] Extracción completada. Guardado en: {out_path}")
+        try:
+            _write_output(args.output, final_output)
+        except OSError as exc:
+            print(f"[!] Cannot write output: {exc}", file=sys.stderr)
+            return 1
+        print(f"[✓] Saved extraction: {args.output}", file=sys.stderr)
     else:
         print(final_output)
+    return 1 if failures else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
