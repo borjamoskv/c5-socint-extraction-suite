@@ -10,8 +10,10 @@ jobs:
   test:
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # Explicit runners retain downloadable Python 3.9 builds.
+        os: [ubuntu-24.04, macos-15-intel]
         python-version: ["3.9", "3.10", "3.11", "3.12", "3.13"]
 
     steps:
@@ -22,15 +24,20 @@ jobs:
       with:
         python-version: ${{ matrix.python-version }}
 
-    - name: Run Deterministic Offline Test Suite (25/25)
+    - name: Run offline regression and legacy suites
       run: |
-        python tests/test_socint.py
+        python -m unittest discover -s tests -v
 
     - name: Verify Bytecode Compilation
       run: |
         python -m py_compile src/socint/*.py bin/socint tests/*.py
 
+    - name: Lint
+      run: |
+        python -m pip install ruff==0.15.6
+        ruff check .
+
     - name: Test Editable Installation
       run: |
-        pip install -e .
+        python -m pip install -e .
         socint --help

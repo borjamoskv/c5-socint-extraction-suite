@@ -4,7 +4,7 @@ Motor omnivectorial de extracción, normalización, detección de astroturfing y
 epistemológica de telemetría discursiva en 11 plataformas públicas (stdlib pura).
 """
 
-__version__ = "1.4.0"
+__version__ = "1.5.0"
 __author__ = "Borja Fernández Angulo"
 
 from .core import (
@@ -18,6 +18,8 @@ from .core import (
     SentimentAffectEngine,
     StixThreatIntel,
     compute_merkle_root,
+    seal_evidence,
+    verify_merkle_seal,
     calculate_shannon_entropy,
     clean_html,
     XAdapter,
@@ -51,6 +53,8 @@ __all__ = [
     "SentimentAffectEngine",
     "StixThreatIntel",
     "compute_merkle_root",
+    "seal_evidence",
+    "verify_merkle_seal",
     "calculate_shannon_entropy",
     "clean_html",
     "XAdapter",

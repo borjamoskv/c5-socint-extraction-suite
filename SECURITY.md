@@ -1,23 +1,36 @@
-# Security Policy & Cryptographic Governance (`INV_C5_CANONICAL_ONTOLOGY`)
+# Security policy
 
-## Constitutional Invariants
+## Supported versions
 
-All code, formal proofs, and runtime artifacts in this repository strictly enforce the **C5-REAL Sovereign Triad** invariants:
+Fixes are developed against the default branch. Version 1.5 introduces the
+`sha256-json-v2` evidence format; earlier unversioned seals do not bind field
+names or scalar types and are not accepted by the new verifier.
 
-1. **O1 (`SOURCE ≠ INFERENCE`):** Primary cryptographic records and statistical deductions never share the same table, memory arena, or authority level.
-2. **O2 (`INFERENCE ≠ AUTHORITY`):** No stochastic model may authorize an irreversible physical or filesystem effect by itself.
-3. **O5 (`DECISION ≠ EFFECT`):** Logical authorization is distinct from verified physical outcome in silicon.
+## Integrity and trust boundaries
 
-## Supported Versions
+- Merkle verification checks document integrity against the supplied root. It
+  does not authenticate an author, source, timestamp, or factual claim. An
+  attacker able to replace both the data and its seal can recompute the hash.
+- Analyses are heuristic outputs, not verified evidence of identity, automation,
+  or coordination. The JSON names the derived analyses separately, but they
+  reside in the same capture as the collected data.
+- The SQLite vault stores local captures without encryption. Its insertion
+  path preserves prior captures, but this is not an immutable ledger or a
+  protection against other processes with filesystem access.
+- Collection performs outbound requests to public services and sometimes
+  mirrors. Do not treat it as anonymous, private, or offline collection.
+- URLs and remote content are untrusted. Run the CLI only with targets you
+  intend to access; it is not designed as an unrestricted public URL-fetching
+  service. Respect service access restrictions and applicable permissions.
+- Never commit cookies, bearer tokens, private captures, or session credentials.
 
-Only the latest commit on the default branch (`main` / `master`) is actively supported with security updates and formal verification obligations.
+## Reporting a vulnerability
 
-## Reporting a Vulnerability
+Avoid publishing exploitable details in an issue before a fix is available.
+Use GitHub's private vulnerability reporting option when enabled, or contact
+the maintainer at the email listed in `pyproject.toml` to arrange disclosure.
+Include the affected revision, a minimal synthetic reproduction, expected and
+actual behavior, and relevant platform/Python versions. Do not send secrets or
+personal evidence datasets.
 
-Do **not** open public GitHub issues for zero-day vulnerabilities or cryptographic bypasses.
-Report security findings directly via:
-
-* **Web Gate:** [https://babylon60.com](https://babylon60.com) / [https://cortexpersist.com](https://cortexpersist.com)
-* **GitHub Security Advisories:** Use the private *Report a vulnerability* tab in this repository.
-
-All reports are acknowledged within 48 hours with a deterministic reproduction hash.
+There is no formal security certification or guaranteed response-time SLA.

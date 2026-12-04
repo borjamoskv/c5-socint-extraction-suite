@@ -1,84 +1,47 @@
 #!/usr/bin/env python3
 """
 test_socint.py - Suite de Verificación Determinista en Silicio para SOCINT C5-REAL (Omnivectorial).
-Ejecuta 20 tests unitarios offline sin dependencias de red para certificar FPR = 0.00%.
+Runs 40 offline legacy checks; these fixtures do not measure real-world error rates.
 """
 
-import os
 import sys
-import json
+import unittest
 import tempfile
-import sqlite3
 from pathlib import Path
 
-# Añadir ruta del paquete
-# Añadir rutas de resolución
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+# Use the same package as both CLI entry points.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-try:
-    from socint.core import (
-        EpistemicClassifier,
-        AstroturfDetector,
-        ActorNetwork,
-        TemporalForensics,
-        CoordinatedActionMatrix,
-        LexicalDispersion,
-        IdentityPivotEngine,
-        SentimentAffectEngine,
-        StixThreatIntel,
-        compute_merkle_root,
-        calculate_shannon_entropy,
-        clean_html,
-        XAdapter,
-        SubstackAdapter,
-        RedditAdapter,
-        YouTubeAdapter,
-        HackerNewsAdapter,
-        BlueskyAdapter,
-        TelegramAdapter,
-        GitHubAdapter,
-        MastodonAdapter,
-        PredictionMarketAdapter,
-        WikipediaAdapter,
-        save_to_vault,
-        vault_stats,
-        vault_query,
-        generate_markdown_report,
-        generate_html_report,
-        generate_csv_report,
-    )
-except ImportError:
-    import socint_extract as _m
-    EpistemicClassifier = _m.EpistemicClassifier
-    AstroturfDetector = _m.AstroturfDetector
-    ActorNetwork = _m.ActorNetwork
-    TemporalForensics = _m.TemporalForensics
-    CoordinatedActionMatrix = _m.CoordinatedActionMatrix
-    LexicalDispersion = _m.LexicalDispersion
-    IdentityPivotEngine = _m.IdentityPivotEngine
-    SentimentAffectEngine = _m.SentimentAffectEngine
-    StixThreatIntel = _m.StixThreatIntel
-    compute_merkle_root = _m.compute_merkle_root
-    calculate_shannon_entropy = _m.calculate_shannon_entropy
-    clean_html = _m.clean_html
-    XAdapter = _m.XAdapter
-    SubstackAdapter = _m.SubstackAdapter
-    RedditAdapter = _m.RedditAdapter
-    YouTubeAdapter = _m.YouTubeAdapter
-    HackerNewsAdapter = _m.HackerNewsAdapter
-    BlueskyAdapter = _m.BlueskyAdapter
-    TelegramAdapter = _m.TelegramAdapter
-    GitHubAdapter = _m.GitHubAdapter
-    MastodonAdapter = _m.MastodonAdapter
-    PredictionMarketAdapter = _m.PredictionMarketAdapter
-    WikipediaAdapter = _m.WikipediaAdapter
-    save_to_vault = _m.save_to_vault
-    vault_stats = _m.vault_stats
-    vault_query = _m.vault_query
-    generate_markdown_report = _m.generate_markdown_report
-    generate_html_report = _m.generate_html_report
-    generate_csv_report = _m.generate_csv_report
+from socint.core import (
+    EpistemicClassifier,
+    AstroturfDetector,
+    ActorNetwork,
+    TemporalForensics,
+    CoordinatedActionMatrix,
+    LexicalDispersion,
+    IdentityPivotEngine,
+    SentimentAffectEngine,
+    StixThreatIntel,
+    compute_merkle_root,
+    calculate_shannon_entropy,
+    XAdapter,
+    SubstackAdapter,
+    RedditAdapter,
+    YouTubeAdapter,
+    HackerNewsAdapter,
+    BlueskyAdapter,
+    TelegramAdapter,
+    GitHubAdapter,
+    MastodonAdapter,
+    PredictionMarketAdapter,
+    WikipediaAdapter,
+    save_to_vault,
+    vault_stats,
+    vault_query,
+    generate_markdown_report,
+    generate_html_report,
+    generate_csv_report,
+)
 
 def run_tests():
     print("=== SOCINT C5-REAL DETERMINISTIC TEST SUITE (40/40 OMNIVECTOR) ===")
@@ -578,6 +541,11 @@ def run_tests():
     print("  [PASS] 40. End-to-End Omnivector Attestation Dossier (Merkle + STIX + Centrality + Affect)")
 
     print(f"\n[✓] ALL {passed}/{total} OMNIVECTOR VERIFICATION CHECKS PASSED DETERMINISTICALLY.")
+
+class LegacySuiteTests(unittest.TestCase):
+    def test_legacy_checks(self):
+        run_tests()
+
 
 if __name__ == "__main__":
     run_tests()

@@ -2,8 +2,8 @@
 
 ## 1. Binary Validation Commands (Zero-Exploration Gate)
 - **Static Linter (Fail-Closed):** `ruff check . -q`
-- **Syntax & Import Verification:** `python3 -m py_compile *.py`
-- **Test Runner:** `pytest -q`
+- **Syntax & Import Verification:** `python3 -m py_compile src/socint/*.py bin/socint tests/*.py`
+- **Test Runner:** `python3 -m unittest discover -s tests -v` (stdlib); `pytest -q` also discovers the suites when installed
 
 ## 2. Repository Invariants
 - **Domain:** Omnivector Social Intelligence (SOCINT) & Forensic Extraction across 11 platforms with SQLite vault persistence.
