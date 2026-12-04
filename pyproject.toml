@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "c5-socint-extraction-suite"
-version = "1.5.0"
-description = "Omnivector Social Intelligence (SOCINT) & Forensic Extraction Engine in Pure Python Standard Library (11 Platforms, Zero Dependencies, Epistemic Tiering, Astroturf Detection)"
+version = "1.6.0"
+description = "Omnivector Social Intelligence (SOCINT) & Forensic Extraction Engine in Pure Python Standard Library (11 Core Adapter Families and 10 Blog Platforms, Zero Dependencies, Epistemic Tiering, Astroturf Detection)"
 readme = "README.md"
 authors = [
   { name = "Borja Fernández Angulo", email = "borjamoskv@gmail.com" }

@@ -158,6 +158,32 @@ when input data is available, and extraction sealing is always enabled.
 Hacker News now bounds comment traversal and retains timestamps; Telegram and
 Wikipedia honor the collection limit.
 
+## Ten additional blog platforms
+
+Version 1.6 adds public RSS/Atom extraction for **WordPress, Ghost, Medium,
+DEV Community, Blogger, LiveJournal, Dreamwidth, Write.as, Bear Blog and Tumblr**.
+The original 11 adapter families remain available; the blog integrations add
+content extraction, not just candidate profile URLs.
+
+```bash
+socint --url 'https://medium.com/@medium' --limit 3 --format json
+socint --platform ghost --url 'https://ghost.org/changelog/' --format markdown
+socint --platform wordpress --url 'https://wordpress.org/news/' --save-vault
+python3 scripts/check_live.py --live --targets tests/blog_targets.json \
+  --output-dir blog-check-new
+```
+
+Use a publication/archive URL or explicit public feed URL. Known managed
+hostnames are detected automatically; select `--platform` for custom domains.
+The ten selectors are `wordpress`, `ghost`, `medium`, `devto`, `blogger`,
+`livejournal`, `dreamwidth`, `writeas`, `bearblog`, and `tumblr`.
+
+Each entry preserves its source URL, title, supplied author/date and feed text.
+Feeds may contain excerpts: `content_scope` identifies the supplied field and
+never promises a complete article. Private content, comments and historical
+backfill are outside this integration. Missing authors/dates remain null.
+See [the ten-platform live report](docs/blog-platforms-2026-12-05.md).
+
 ## Development and verification
 
 ```bash

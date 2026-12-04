@@ -50,3 +50,5 @@ socint_vault.db
 !tests/live_targets.json
 report_*.md
 extract_*.md
+
+!tests/blog_targets.json

@@ -1,0 +1,52 @@
+[
+  {
+    "name": "wordpress",
+    "platform": "wordpress",
+    "url": "https://wordpress.org/news/"
+  },
+  {
+    "name": "ghost",
+    "platform": "ghost",
+    "url": "https://ghost.org/changelog/"
+  },
+  {
+    "name": "medium",
+    "platform": "medium",
+    "url": "https://medium.com/@medium"
+  },
+  {
+    "name": "devto",
+    "platform": "devto",
+    "url": "https://dev.to"
+  },
+  {
+    "name": "blogger",
+    "platform": "blogger",
+    "url": "https://blogger.googleblog.com"
+  },
+  {
+    "name": "livejournal",
+    "platform": "livejournal",
+    "url": "https://ohnotheydidnt.livejournal.com"
+  },
+  {
+    "name": "dreamwidth",
+    "platform": "dreamwidth",
+    "url": "https://dw-news.dreamwidth.org"
+  },
+  {
+    "name": "writeas",
+    "platform": "writeas",
+    "url": "https://write.as/blog"
+  },
+  {
+    "name": "bearblog",
+    "platform": "bearblog",
+    "url": "https://herman.bearblog.dev"
+  },
+  {
+    "name": "tumblr",
+    "platform": "tumblr",
+    "url": "https://engineering.tumblr.com"
+  }
+]

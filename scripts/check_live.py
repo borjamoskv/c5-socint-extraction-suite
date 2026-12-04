@@ -10,6 +10,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from socint.core import verify_merkle_seal
+from socint.feeds import BLOG_PLATFORMS
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -24,6 +25,8 @@ def assess(platform, data):
         if not data.get('title') or not data.get('author') or data.get('transcript'):
             raise ValueError('Expected real oEmbed metadata without fabricated captions')
         return 'metadata_only'
+    if platform in BLOG_PLATFORMS and not data.get('posts'):
+        raise ValueError('No feed posts returned')
     collection = {'substack': 'posts', 'reddit': 'posts', 'telegram': 'messages',
                   'github': 'commits', 'wikipedia': 'revisions'}.get(platform)
     if collection and not data.get(collection):

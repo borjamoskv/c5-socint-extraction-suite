@@ -2,7 +2,7 @@
 """
 socint_extract.py - Suite Soberana de Inteligencia Social (SOCINT C5-REAL)
 Motor omnivectorial de extracción, normalización, detección de astroturfing y auditoría
-epistemológica de telemetría discursiva en 11 plataformas públicas (stdlib pura):
+epistemológica de telemetría discursiva en 11 familias originales y 10 plataformas de blogs (stdlib pura):
 1. X (Twitter)
 2. Substack
 3. Reddit
@@ -37,10 +37,11 @@ import urllib.parse
 import urllib.error
 import xml.etree.ElementTree as ET
 from .parsers import TelegramPreviewParser
+from .feeds import BLOG_PLATFORMS, detect_blog_platform, fetch_blog
 
 USER_AGENT = os.environ.get(
     "SOCINT_USER_AGENT",
-    "C5SOCINTBot/1.5.0 (+https://github.com/borjamoskv/c5-socint-extraction-suite)",
+    "C5SOCINTBot/1.6.0 (+https://github.com/borjamoskv/c5-socint-extraction-suite)",
 )
 DEFAULT_DB_PATH = os.path.expanduser("~/.gemini/antigravity/socint_vault.db")
 
@@ -2133,7 +2134,19 @@ def generate_markdown_report(data, epistemic_audit=None, astroturf_audit=None):
         "",
     ]
 
-    if plat == "X":
+    if data.get("platform") in BLOG_PLATFORMS:
+        lines.extend([
+            "## Public blog feed", "",
+            f"Source: {html.escape(data.get('source_url', ''))}", "",
+            data.get("coverage", "Publisher-provided feed content."), "",
+        ])
+        for index, post in enumerate(data.get("posts", []), 1):
+            lines.extend([f"### Entry {index}", ""])
+            metadata = f"{post.get('title', '')}\nAuthor: {post.get('author') or 'Unknown'}\nDate: {post.get('created_at') or 'Unknown'}\nURL: {post.get('url') or ''}\nScope: {post.get('content_scope')}"
+            lines.extend("    " + line for line in (metadata + "\n\n" + post.get("text", "")).splitlines())
+            lines.append("")
+
+    elif plat == "X":
         if data.get("type") == "profile":
             lines.extend([
                 f"## 👤 Auditoría Forense de Perfil X (Twitter): @{data.get('screen_name')}",
@@ -2680,7 +2693,7 @@ def _verify_file(path):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Suite Soberana de Inteligencia Social (SOCINT C5-REAL): Extracción omnivectorial sin API de pago en 11 plataformas."
+        description="Suite Soberana de Inteligencia Social (SOCINT C5-REAL): Extracción omnivectorial en 11 familias originales y 10 plataformas de blogs."
     )
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--url", "-u", type=str, help="URL de la publicación, hilo, perfil o mercado a investigar.")
@@ -2688,7 +2701,7 @@ def main(argv=None):
     parser.add_argument("--platform", "-p", choices=[
         "auto", "x", "substack", "reddit", "youtube", "hackernews",
         "bluesky", "telegram", "github", "mastodon", "prediction", "wikipedia"
-    ], default="auto", help="Plataforma de destino.")
+    ] + list(BLOG_PLATFORMS), default="auto", help="Plataforma de destino.")
     parser.add_argument("--limit", "-l", type=int, default=25, help="Límite de elementos a recuperar.")
     parser.add_argument("--depth", "-d", type=int, default=3, help="Profundidad de comentarios.")
     parser.add_argument("--format", "-f", choices=["json", "markdown", "html", "csv"], default="markdown", help="Formato de salida.")
@@ -2765,7 +2778,9 @@ def main(argv=None):
         try:
             platform = args.platform
             if platform == "auto":
-                if any(k in target_url for k in ["twitter.com", "x.com", "fxtwitter.com"]):
+                if detect_blog_platform(target_url):
+                    platform = detect_blog_platform(target_url)
+                elif any(k in target_url for k in ["twitter.com", "x.com", "fxtwitter.com"]):
                     platform = "x"
                 elif "substack.com" in target_url or "/p/" in target_url:
                     platform = "substack"
@@ -2794,7 +2809,11 @@ def main(argv=None):
             text_for_audit = ""
             comments_for_astroturf = []
 
-            if platform == "x":
+            if platform in BLOG_PLATFORMS:
+                extracted_data = fetch_blog(platform, target_url, args.limit, http_get)
+                text_for_audit = extracted_data["text"]
+
+            elif platform == "x":
                 kind, user, tweet_id = XAdapter.parse_url(target_url)
                 if kind == "profile":
                     extracted_data = XAdapter.fetch_profile(user)
