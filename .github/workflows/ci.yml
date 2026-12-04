@@ -10,8 +10,10 @@ jobs:
   test:
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # Explicit runners retain downloadable Python 3.9 builds.
+        os: [ubuntu-24.04, macos-15-intel]
         python-version: ["3.9", "3.10", "3.11", "3.12", "3.13"]
 
     steps:

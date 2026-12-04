@@ -170,7 +170,7 @@ The test suite includes the 40 legacy checks and regression cases for hash
 collisions, tampering, malformed verification files, batch output, process exit
 codes, capture retention, additive migration, and complete-document storage.
 All tests use synthetic fixtures and temporary databases. CI runs discovery,
-compilation, lint, and installation on Linux and macOS with Python 3.9–3.13.
+compilation, lint, and installation on Ubuntu 24.04 and macOS 15 Intel with Python 3.9–3.13.
 Offline tests do not establish live availability of all platform adapters.
 
 See [the seal format](docs/evidence-format.md), [LICENSE](LICENSE), and
