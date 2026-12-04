@@ -36,13 +36,30 @@ import urllib.request
 import urllib.parse
 import urllib.error
 import xml.etree.ElementTree as ET
+from .parsers import TelegramPreviewParser
 
-USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+USER_AGENT = os.environ.get(
+    "SOCINT_USER_AGENT",
+    "C5SOCINTBot/1.5.0 (+https://github.com/borjamoskv/c5-socint-extraction-suite)",
+)
 DEFAULT_DB_PATH = os.path.expanduser("~/.gemini/antigravity/socint_vault.db")
 
 # -----------------------------------------------------------------------------
 # HTTP Helpers & Resilient Fetcher
 # -----------------------------------------------------------------------------
+
+class _CredentialRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        original = urllib.parse.urlsplit(req.full_url)
+        target = urllib.parse.urlsplit(newurl)
+        if (original.scheme, original.netloc) != (target.scheme, target.netloc):
+            raise RuntimeError("Refusing a cross-origin redirect for an authenticated request")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+class RateLimitError(RuntimeError):
+    """The upstream asked this client to stop; adapters must not retry mirrors."""
+
 
 def http_get(url, headers=None, timeout=12, max_retries=2):
     req_headers = {
@@ -58,7 +75,10 @@ def http_get(url, headers=None, timeout=12, max_retries=2):
 
     for attempt in range(max_retries + 1):
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            open_request = urllib.request.urlopen
+            if any(key.lower() == "authorization" for key in req_headers):
+                open_request = urllib.request.build_opener(_CredentialRedirectHandler()).open
+            with open_request(req, timeout=timeout) as resp:
                 status = resp.status
                 content_type = resp.headers.get("Content-Type", "")
                 charset = "utf-8"
@@ -72,7 +92,11 @@ def http_get(url, headers=None, timeout=12, max_retries=2):
                 return status, text, resp.headers
         except urllib.error.HTTPError as e:
             last_err = e
-            if e.code in (429, 500, 502, 503, 504) and attempt < max_retries:
+            retry_after = e.headers.get("Retry-After", "not supplied") if e.headers else "not supplied"
+            e.close()
+            if e.code == 429:
+                raise RateLimitError(f"HTTP 429 from {url}; Retry-After: {retry_after}") from e
+            if e.code in (500, 502, 503, 504) and attempt < max_retries:
                 time.sleep(1.5 * (attempt + 1))
                 continue
             break
@@ -911,7 +935,7 @@ class XAdapter:
 
     @classmethod
     def fetch_profile(cls, username):
-        url = f"{cls.FX_API}/{username}"
+        url = f"{cls.FX_API}/2/profile/{urllib.parse.quote(username, safe='')}"
         status, body, _ = http_get(url)
         data = json.loads(body)
         if data.get("code") == 200 and "user" in data:
@@ -922,7 +946,8 @@ class XAdapter:
                 "type": "profile",
                 "screen_name": u.get("screen_name"),
                 "name": u.get("name"),
-                "url": u.get("url"),
+                "url": u.get("url") or f"https://x.com/{username}",
+                "source_url": url,
                 "followers": u.get("followers") or 0,
                 "following": u.get("following") or 0,
                 "likes": u.get("likes") or 0,
@@ -944,6 +969,8 @@ class XAdapter:
                 data = json.loads(body)
                 if data.get("code") == 200 and "tweet" in data and data["tweet"]:
                     return cls._normalize_fx_tweet(data["tweet"])
+            except RateLimitError:
+                raise
             except Exception:
                 continue
 
@@ -954,6 +981,8 @@ class XAdapter:
             data = json.loads(body)
             if "text" in data:
                 return cls._normalize_syndication_tweet(data)
+        except RateLimitError:
+            raise
         except Exception:
             pass
 
@@ -976,6 +1005,8 @@ class XAdapter:
                     "quoted_tweet": None,
                     "media": [],
                 }
+        except RateLimitError:
+            raise
         except Exception as e:
             raise RuntimeError(f"Fallo en todos los adaptadores para X (Tweet {tweet_id}): {e}")
 
@@ -1002,6 +1033,8 @@ class XAdapter:
                     depth += 1
                 else:
                     break
+            except RateLimitError:
+                raise
             except Exception:
                 break
 
@@ -1167,6 +1200,8 @@ class SubstackAdapter:
                 "total_fetched": len(results),
                 "posts": results,
             }
+        except RateLimitError:
+            raise
         except Exception:
             return cls.fetch_rss_feed(domain, limit=limit)
 
@@ -1229,6 +1264,8 @@ class SubstackAdapter:
                             "likes": comment.get("reactions", {}).get("❤", 0),
                             "date": comment.get("date"),
                         })
+                except RateLimitError:
+                    raise
                 except Exception:
                     pass
 
@@ -1249,6 +1286,8 @@ class SubstackAdapter:
                 "content": text_clean,
                 "comments": comments,
             }
+        except RateLimitError:
+            raise
         except Exception:
             jina_url = f"https://r.jina.ai/https://{domain}/p/{slug}"
             status, body, _ = http_get(jina_url)
@@ -1294,6 +1333,8 @@ class SubstackAdapter:
                 "is_cartelized": len(recommendations) > 15,
                 "recommendations": recommendations,
             }
+        except RateLimitError:
+            raise
         except Exception as e:
             return {
                 "platform": "substack",
@@ -1309,7 +1350,9 @@ class SubstackAdapter:
 # -----------------------------------------------------------------------------
 
 class RedditAdapter:
-    BASE_URL = "https://www.reddit.com"
+    """Public Data API reads using an operator-supplied OAuth token."""
+
+    BASE_URL = "https://oauth.reddit.com"
 
     @staticmethod
     def parse_url(url):
@@ -1337,269 +1380,122 @@ class RedditAdapter:
         return None
 
     @classmethod
-    def fetch_user_dossier(cls, username, limit=50):
-        json_url = f"{cls.BASE_URL}/user/{username}/submitted.json?limit={limit}"
-        posts = []
-        sub_distribution = {}
-
-        try:
-            headers = {"User-Agent": USER_AGENT}
-            status, body, _ = http_get(json_url, headers=headers, timeout=10)
-            data = json.loads(body)
-            children = data.get("data", {}).get("children", [])
-            for c in children:
-                p = c.get("data", {})
-                sub = p.get("subreddit", "unknown")
-                sub_distribution[sub] = sub_distribution.get(sub, 0) + 1
-                posts.append({
-                    "title": p.get("title"),
-                    "subreddit": sub,
-                    "score": p.get("score", 0),
-                    "created_utc": p.get("created_utc"),
-                    "permalink": f"https://reddit.com{p.get('permalink')}",
-                })
-        except Exception:
-            rss_url = f"{cls.BASE_URL}/user/{username}/submitted.rss?limit={limit}"
-            try:
-                status, body, _ = http_get(rss_url, headers={"User-Agent": USER_AGENT}, timeout=10)
-                root = ET.fromstring(body)
-                ns = {"atom": "http://www.w3.org/2005/Atom"}
-                for e in root.findall("atom:entry", ns):
-                    title = e.findtext("atom:title", "", ns)
-                    cat_node = e.find("atom:category", ns)
-                    sub = cat_node.get("term", "unknown") if cat_node is not None else "unknown"
-                    sub_distribution[sub] = sub_distribution.get(sub, 0) + 1
-                    link_node = e.find("atom:link", ns)
-                    plink = link_node.get("href") if link_node is not None else ""
-                    posts.append({
-                        "title": title,
-                        "subreddit": sub,
-                        "score": 0,
-                        "created_utc": e.findtext("atom:published", "", ns),
-                        "permalink": plink,
-                    })
-            except Exception as e:
-                raise RuntimeError(f"No se pudo generar el dossier para /u/{username}: {e}")
-
-        entropy = calculate_shannon_entropy(sub_distribution)
-        is_burner = entropy < 0.85 and len(posts) > 5
-
-        return {
-            "platform": "reddit",
-            "type": "user_dossier",
-            "username": username,
-            "url": f"https://reddit.com/user/{username}",
-            "total_submitted_indexed": len(posts),
-            "subreddit_distribution": sub_distribution,
-            "subreddit_entropy": entropy,
-            "entropy_verdict": "⚠️ CUENTA MONO-TEMÁTICA / RIESGO SHILL" if is_burner else "✅ DISTRIBUCIÓN DIVERSIFICADA (Orgánica)",
-            "recent_posts": posts[:10],
-        }
-
-    @classmethod
-    def search_subreddit(cls, subreddit, query, limit=25, sort="relevance"):
-        url = f"{cls.BASE_URL}/r/{subreddit}/search.json?q={urllib.parse.quote(query)}&restrict_sr=1&sort={sort}&limit={limit}"
-        headers = {"User-Agent": USER_AGENT}
-        status, body, _ = http_get(url, headers=headers)
+    def _get_json(cls, path, **params):
+        token = os.environ.get("REDDIT_ACCESS_TOKEN", "").strip()
+        user_agent = os.environ.get("REDDIT_USER_AGENT", "").strip()
+        if not token or not user_agent:
+            raise RuntimeError(
+                "Reddit requires REDDIT_ACCESS_TOKEN and REDDIT_USER_AGENT for authorized API access; "
+                "public RSS support ended on 2026-11-13. No request was sent."
+            )
+        url = cls.BASE_URL + path + "?" + urllib.parse.urlencode(params)
+        _, body, _ = http_get(url, headers={"Authorization": f"Bearer {token}", "User-Agent": user_agent})
         data = json.loads(body)
-        children = data.get("data", {}).get("children", [])
+        if isinstance(data, dict) and data.get("error"):
+            raise RuntimeError(f"Reddit API error: {data.get('error')} {data.get('message', '')}")
+        if not isinstance(data, (dict, list)):
+            raise RuntimeError("Invalid Reddit API response")
+        return data
+
+    @staticmethod
+    def _posts(data, limit):
+        if not isinstance(data, dict) or not isinstance(data.get("data", {}).get("children"), list):
+            raise RuntimeError("Reddit response is not a listing")
         results = []
-        for c in children:
-            p = c.get("data", {})
+        for child in data["data"]["children"]:
+            if child.get("kind") != "t3":
+                continue
+            post = child.get("data", {})
+            ratio = post.get("upvote_ratio")
+            comments = post.get("num_comments")
+            permalink = "https://www.reddit.com" + (post.get("permalink") or "")
             results.append({
-                "title": p.get("title"),
-                "author": p.get("author"),
-                "score": p.get("score", 0),
-                "num_comments": p.get("num_comments", 0),
-                "permalink": f"https://reddit.com{p.get('permalink')}",
+                "id": post.get("id"), "title": post.get("title"), "author": post.get("author"),
+                "subreddit": post.get("subreddit"), "score": post.get("score"),
+                "upvote_ratio": ratio, "num_comments": comments,
+                "controversy_index": round((1 - ratio) * math.sqrt(comments), 2)
+                    if ratio is not None and comments is not None else None,
+                "created_utc": post.get("created_utc"), "permalink": permalink,
+                "selftext": post.get("selftext") or "", "domain": post.get("domain"),
+                "url": post.get("url") or permalink,
             })
-        return {
-            "platform": "reddit",
-            "type": "search",
-            "subreddit": subreddit,
-            "query": query,
-            "total_results": len(results),
-            "results": results,
-        }
+            if len(results) >= limit:
+                break
+        return results
 
     @classmethod
     def fetch_subreddit(cls, subreddit, sort="hot", limit=25, after=None):
-        json_url = f"{cls.BASE_URL}/r/{subreddit}/{sort}.json?limit={limit}"
+        params = {"limit": min(limit, 100)}
         if after:
-            json_url += f"&after={after}"
-
-        try:
-            headers = {"User-Agent": USER_AGENT}
-            status, body, _ = http_get(json_url, headers=headers, timeout=8)
-            data = json.loads(body)
-            children = data.get("data", {}).get("children", [])
-            if children:
-                posts = []
-                for c in children:
-                    p = c.get("data", {})
-                    if p.get("stickied"):
-                        continue
-                    score = p.get("score") or 0
-                    ratio = p.get("upvote_ratio") or 1.0
-                    num_comments = p.get("num_comments") or 0
-                    c_index = round((1.0 - ratio) * (num_comments ** 0.5), 2)
-                    posts.append({
-                        "id": p.get("id"),
-                        "title": p.get("title"),
-                        "author": p.get("author") or "[deleted]",
-                        "score": score,
-                        "upvote_ratio": ratio,
-                        "controversy_index": c_index,
-                        "num_comments": num_comments,
-                        "permalink": f"https://reddit.com{p.get('permalink')}",
-                        "created_utc": p.get("created_utc"),
-                        "selftext": (p.get("selftext") or "")[:500],
-                        "domain": p.get("domain"),
-                        "url": p.get("url"),
-                    })
-                return {
-                    "platform": "reddit",
-                    "type": "subreddit",
-                    "subreddit": subreddit,
-                    "sort": sort,
-                    "total_posts": len(posts),
-                    "after": data.get("data", {}).get("after"),
-                    "posts": posts,
-                }
-        except Exception:
-            pass
-
-        rss_url = f"{cls.BASE_URL}/r/{subreddit}/{sort}.rss?limit={limit}"
-        try:
-            status, body, _ = http_get(rss_url, headers={"User-Agent": USER_AGENT}, timeout=10)
-            return cls._parse_reddit_atom(body, subreddit, sort)
-        except Exception as e:
-            raise RuntimeError(f"Fallo en todos los adaptadores para r/{subreddit}: {e}")
+            params["after"] = after
+        data = cls._get_json(f"/r/{subreddit}/{sort}", **params)
+        posts = cls._posts(data, limit)
+        return {"platform": "reddit", "type": "subreddit", "subreddit": subreddit,
+                "url": f"https://www.reddit.com/r/{subreddit}/", "sort": sort,
+                "total_posts": len(posts), "posts": posts, "after": data["data"].get("after"),
+                "source_format": "oauth_json"}
 
     @classmethod
-    def _parse_reddit_atom(cls, xml_text, subreddit, sort):
-        ns = {"atom": "http://www.w3.org/2005/Atom"}
-        root = ET.fromstring(xml_text)
-        entries = root.findall("atom:entry", ns)
-        posts = []
+    def fetch_user_dossier(cls, username, limit=50):
+        data = cls._get_json(f"/user/{username}/submitted", limit=min(limit, 100))
+        posts = cls._posts(data, limit)
+        distribution = {}
+        for post in posts:
+            sub = post.get("subreddit") or "unknown"
+            distribution[sub] = distribution.get(sub, 0) + 1
+        entropy = calculate_shannon_entropy(distribution)
+        return {"platform": "reddit", "type": "user_dossier", "username": username,
+                "url": f"https://www.reddit.com/user/{username}",
+                "total_submitted_indexed": len(posts), "subreddit_distribution": distribution,
+                "subreddit_entropy": entropy, "entropy_verdict": "DESCRIPTIVE_SAMPLE_ONLY",
+                "recent_posts": posts}
 
-        for e in entries:
-            title = e.findtext("atom:title", "", ns)
-            author_node = e.find("atom:author/atom:name", ns)
-            author = author_node.text.replace("/u/", "") if author_node is not None and author_node.text else "[unknown]"
-            link_node = e.find("atom:link", ns)
-            permalink = link_node.get("href") if link_node is not None else ""
-            content = e.findtext("atom:content", "", ns)
-            clean_content = clean_html(content)[:500]
-
-            posts.append({
-                "id": permalink.split("/comments/")[-1].split("/")[0] if "/comments/" in permalink else "",
-                "title": title,
-                "author": author,
-                "score": 0,
-                "upvote_ratio": 1.0,
-                "controversy_index": 0.0,
-                "num_comments": 0,
-                "permalink": permalink,
-                "created_utc": e.findtext("atom:published", "", ns),
-                "selftext": clean_content,
-                "domain": f"reddit.com/r/{subreddit}",
-                "url": permalink,
-            })
-
-        return {
-            "platform": "reddit",
-            "type": "subreddit",
-            "subreddit": subreddit,
-            "sort": sort,
-            "total_posts": len(posts),
-            "after": None,
-            "posts": posts,
-        }
+    @classmethod
+    def search_subreddit(cls, subreddit, query, limit=25, sort="relevance"):
+        data = cls._get_json(f"/r/{subreddit}/search", q=query, restrict_sr=1,
+                             sort=sort, limit=min(limit, 100))
+        posts = cls._posts(data, limit)
+        return {"platform": "reddit", "type": "search", "subreddit": subreddit,
+                "url": f"https://www.reddit.com/r/{subreddit}/search/",
+                "query": query, "total_results": len(posts), "results": posts}
 
     @classmethod
     def fetch_thread(cls, subreddit, post_id, depth=3, comment_limit=40):
-        json_url = f"{cls.BASE_URL}/r/{subreddit}/comments/{post_id}.json?limit={comment_limit}&depth={depth}"
-        try:
-            headers = {"User-Agent": USER_AGENT}
-            status, body, _ = http_get(json_url, headers=headers, timeout=10)
-            data = json.loads(body)
-            if isinstance(data, list) and len(data) >= 2:
-                post_raw = data[0].get("data", {}).get("children", [{}])[0].get("data", {})
-                post_info = {
-                    "platform": "reddit",
-                    "type": "thread",
-                    "id": post_raw.get("id"),
-                    "subreddit": post_raw.get("subreddit") or subreddit,
-                    "title": post_raw.get("title"),
-                    "author": post_raw.get("author"),
-                    "score": post_raw.get("score") or 0,
-                    "upvote_ratio": post_raw.get("upvote_ratio") or 1.0,
-                    "num_comments": post_raw.get("num_comments") or 0,
-                    "selftext": post_raw.get("selftext") or "",
-                    "permalink": f"https://reddit.com{post_raw.get('permalink')}",
-                    "created_utc": post_raw.get("created_utc"),
-                }
+        data = cls._get_json(f"/r/{subreddit}/comments/{post_id}",
+                             limit=min(comment_limit, 100), depth=depth)
+        if not isinstance(data, list) or len(data) < 2:
+            raise RuntimeError("Reddit response is not a comment thread")
+        posts = cls._posts(data[0], 1)
+        if not posts:
+            raise RuntimeError(f"Reddit post {post_id} not found")
+        total = 0
 
-                comments_raw = data[1].get("data", {}).get("children", [])
-                parsed_comments = []
+        def parse_comment(node, current_depth):
+            nonlocal total
+            if node.get("kind") != "t1" or current_depth > depth or total >= comment_limit:
+                return None
+            total += 1
+            comment = node.get("data", {})
+            replies = []
+            raw_replies = comment.get("replies")
+            if isinstance(raw_replies, dict):
+                for child in raw_replies.get("data", {}).get("children", []):
+                    parsed = parse_comment(child, current_depth + 1)
+                    if parsed:
+                        replies.append(parsed)
+            return {"id": comment.get("id"), "author": comment.get("author"),
+                    "body": comment.get("body") or "", "score": comment.get("score"),
+                    "created_utc": comment.get("created_utc"), "depth": current_depth,
+                    "replies": replies}
 
-                def parse_comment_node(node, current_depth):
-                    if node.get("kind") != "t1":
-                        return None
-                    c = node.get("data", {})
-                    c_author = c.get("author", "[deleted]")
-                    c_body = c.get("body", "")
-                    c_score = c.get("score", 0)
-
-                    children_replies = []
-                    if current_depth < depth and "replies" in c and isinstance(c["replies"], dict):
-                        sub_children = c["replies"].get("data", {}).get("children", [])
-                        for sub in sub_children:
-                            res = parse_comment_node(sub, current_depth + 1)
-                            if res:
-                                children_replies.append(res)
-
-                    return {
-                        "author": c_author,
-                        "score": c_score,
-                        "body": c_body,
-                        "depth": current_depth,
-                        "replies": children_replies,
-                    }
-
-                for c_node in comments_raw[:comment_limit]:
-                    res = parse_comment_node(c_node, 1)
-                    if res:
-                        parsed_comments.append(res)
-
-                post_info["comments"] = parsed_comments
-                return post_info
-        except Exception:
-            pass
-
-        jina_url = f"https://r.jina.ai/https://www.reddit.com/r/{subreddit}/comments/{post_id}"
-        try:
-            status, body, _ = http_get(jina_url, timeout=12)
-            lines = [line.strip() for line in body.split("\n") if line.strip()]
-            title = lines[0] if lines else f"Hilo {post_id}"
-            return {
-                "platform": "reddit",
-                "type": "thread",
-                "id": post_id,
-                "subreddit": subreddit,
-                "title": title,
-                "author": "[unknown]",
-                "score": 0,
-                "upvote_ratio": 1.0,
-                "num_comments": 0,
-                "selftext": "\n".join(lines[1:25]),
-                "permalink": f"https://reddit.com/r/{subreddit}/comments/{post_id}",
-                "created_utc": None,
-                "comments": [],
-            }
-        except Exception as e:
-            raise RuntimeError(f"Fallo al recuperar hilo {post_id} en r/{subreddit}: {e}")
+        comments = []
+        for child in data[1].get("data", {}).get("children", []):
+            parsed = parse_comment(child, 1)
+            if parsed:
+                comments.append(parsed)
+        result = dict(posts[0], platform="reddit", type="thread", comments=comments)
+        result["url"] = result["permalink"]
+        return result
 
 
 # -----------------------------------------------------------------------------
@@ -1611,50 +1507,38 @@ class YouTubeAdapter:
 
     @staticmethod
     def parse_url(url):
-        u = url.strip()
-        m_watch = re.search(r"(?:youtube\.com/watch\?v=|youtu\.be/|youtube\.com/shorts/)([a-zA-Z0-9_\-]{11})", u)
-        if m_watch:
-            return {"type": "video", "video_id": m_watch.group(1)}
+        parsed = urllib.parse.urlparse(url.strip())
+        host = (parsed.hostname or "").lower()
+        if host == "youtu.be":
+            video_id = parsed.path.strip("/")
+        elif host in ("youtube.com", "www.youtube.com", "m.youtube.com"):
+            if parsed.path == "/watch":
+                video_id = urllib.parse.parse_qs(parsed.query).get("v", [""])[0]
+            else:
+                parts = parsed.path.strip("/").split("/")
+                video_id = parts[1] if len(parts) == 2 and parts[0] in ("shorts", "embed", "live") else ""
+        else:
+            return None
+        if re.fullmatch(r"[a-zA-Z0-9_-]{11}", video_id):
+            return {"type": "video", "video_id": video_id}
         return None
 
     @classmethod
     def fetch_video(cls, video_id):
         target_url = f"https://www.youtube.com/watch?v={video_id}"
-        oembed_url = f"{cls.OEMBED_API}?url={urllib.parse.quote(target_url)}&format=json"
-
-        title = f"YouTube Video {video_id}"
-        author = "YouTube Creator"
-        thumbnail_url = f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
-
-        try:
-            status, body, _ = http_get(oembed_url, timeout=8)
-            data = json.loads(body)
-            title = data.get("title", title)
-            author = data.get("author_name", author)
-            thumbnail_url = data.get("thumbnail_url", thumbnail_url)
-        except Exception:
-            pass
-
-        transcript_text = ""
-        try:
-            jina_url = f"https://r.jina.ai/{target_url}"
-            status, body, _ = http_get(jina_url, timeout=12)
-            if body:
-                transcript_text = body[:10000]
-        except Exception:
-            pass
-
+        oembed_url = cls.OEMBED_API + "?" + urllib.parse.urlencode({"url": target_url, "format": "json"})
+        _, body, _ = http_get(oembed_url, timeout=8)
+        data = json.loads(body)
+        if not isinstance(data, dict) or not data.get("title") or not data.get("author_name"):
+            raise RuntimeError("YouTube oEmbed did not return valid video metadata")
         return {
-            "platform": "youtube",
-            "type": "video",
-            "id": video_id,
-            "url": target_url,
-            "title": title,
-            "author": author,
-            "thumbnail_url": thumbnail_url,
-            "transcript": transcript_text,
-            "content": transcript_text,
-            "text": transcript_text,
+            "platform": "youtube", "type": "video", "id": video_id,
+            "url": target_url, "title": data["title"], "author": data["author_name"],
+            "author_url": data.get("author_url"), "thumbnail_url": data.get("thumbnail_url"),
+            "extraction_status": "metadata_only",
+            "transcript_status": "not_available_from_oembed",
+            "transcript": "", "content": "", "text": "",
+            "source_url": oembed_url,
         }
 
 
@@ -1683,20 +1567,26 @@ class HackerNewsAdapter:
         return None
 
     @classmethod
-    def fetch_item(cls, item_id):
+    def fetch_item(cls, item_id, comment_limit=25, depth=3):
         url = f"{cls.ALGOLIA_API}/items/{item_id}"
         status, body, _ = http_get(url)
         data = json.loads(body)
 
+        if not isinstance(data, dict) or data.get("id") is None:
+            raise RuntimeError(f"Hacker News item {item_id} not found")
         comments = []
         def parse_hn_children(children, current_depth=1):
-            if not children or current_depth > 3:
+            if not children or current_depth > depth:
                 return
-            for c in children[:20]:
+            for c in children:
+                if len(comments) >= comment_limit:
+                    break
                 c_author = c.get("author") or "[deleted]"
                 c_text = clean_html(c.get("text") or "")
                 if c_text:
-                    comments.append({"author": c_author, "body": c_text, "depth": current_depth})
+                    comments.append({"id": str(c.get("id")), "author": c_author, "body": c_text,
+                                     "depth": current_depth, "created_utc": c.get("created_at_i"),
+                                     "created_at": c.get("created_at")})
                 parse_hn_children(c.get("children"), current_depth + 1)
 
         parse_hn_children(data.get("children", []))
@@ -1822,36 +1712,26 @@ class TelegramAdapter:
         return None
 
     @classmethod
-    def fetch_channel(cls, channel, post_id=None):
-        target_url = f"https://t.me/s/{channel}"
+    def fetch_channel(cls, channel, post_id=None, limit=15):
+        target_url = f"https://t.me/s/{channel}" + (f"/{post_id}" if post_id else "")
+        _, body, _ = http_get(target_url)
+        parser = TelegramPreviewParser()
+        parser.feed(body)
+        messages = [message for message in parser.messages
+                    if message["channel"].lower() == channel.lower() and message["text"]]
         if post_id:
-            target_url += f"/{post_id}"
-
-        status, body, _ = http_get(target_url)
-
-        # Parsear mensajes desde el HTML público
-        messages = []
-        raw_msgs = re.findall(r'<div class="tgme_widget_message_text[^"]*">(.*?)</div>', body, flags=re.DOTALL)
-        views = re.findall(r'<span class="tgme_widget_message_views">([^<]+)</span>', body)
-
-        for i, m_text in enumerate(raw_msgs[:15]):
-            v_count = views[i] if i < len(views) else "N/A"
-            clean_m = clean_html(m_text)
-            if clean_m:
-                messages.append({"text": clean_m, "views": v_count})
-
-        all_text = "\n\n---\n\n".join(m["text"] for m in messages)
-
+            messages = [message for message in messages if message["id"] == str(post_id)]
+        else:
+            messages = messages[-limit:]
+        if not messages:
+            raise RuntimeError(f"No public text messages found in Telegram preview: {target_url}")
+        all_text = "\n\n---\n\n".join(message["text"] for message in messages)
         return {
-            "platform": "telegram",
-            "type": "post" if post_id else "channel",
-            "channel": channel,
-            "url": f"https://t.me/{channel}" + (f"/{post_id}" if post_id else ""),
-            "total_messages": len(messages),
-            "messages": messages,
-            "text": all_text,
-            "content": all_text,
-            "author": f"@{channel}",
+            "platform": "telegram", "type": "post" if post_id else "channel",
+            "channel": channel, "url": f"https://t.me/{channel}" + (f"/{post_id}" if post_id else ""),
+            "total_messages": len(messages), "messages": messages,
+            "text": all_text, "content": all_text, "author": f"@{channel}",
+            "source_url": target_url,
         }
 
 
@@ -2070,15 +1950,24 @@ class WikipediaAdapter:
         return None
 
     @classmethod
-    def fetch_revisions(cls, lang, title):
+    def fetch_revisions(cls, lang, title, limit=50):
         clean_title = title.replace("_", " ")
-        api_url = f"https://{lang}.wikipedia.org/w/api.php?action=query&prop=revisions&titles={urllib.parse.quote(clean_title)}&rvprop=timestamp|user|comment|size&rvlimit=50&format=json"
+        params = {"action": "query", "prop": "revisions", "titles": clean_title,
+                  "rvprop": "ids|timestamp|user|comment|size", "rvlimit": min(limit, 500),
+                  "format": "json", "maxlag": 5}
+        api_url = f"https://{lang}.wikipedia.org/w/api.php?" + urllib.parse.urlencode(params)
         status, body, _ = http_get(api_url)
         data = json.loads(body)
 
+        if data.get("error"):
+            raise RuntimeError(f"MediaWiki API error: {data['error']}")
         pages = data.get("query", {}).get("pages", {})
-        page = list(pages.values())[0] if pages else {}
+        page = next(iter(pages.values()), {})
+        if not page or "missing" in page or "invalid" in page:
+            raise RuntimeError(f"Wikipedia article not found: {clean_title}")
         revisions = page.get("revisions", [])
+        if not revisions:
+            raise RuntimeError(f"No accessible revisions for: {clean_title}")
 
         # Analizar guerras de edición y concentración de editores
         editors = {}
@@ -2093,7 +1982,7 @@ class WikipediaAdapter:
         edit_war_index = round(reverts / max(1, len(revisions)), 2)
         editor_entropy = calculate_shannon_entropy(editors)
 
-        comments_text = "\n".join(f"[{r.get('timestamp')[:10]}] {r.get('user')}: {r.get('comment')}" for r in revisions[:20])
+        comments_text = "\n".join(f"[{(r.get('timestamp') or '')[:10]}] {r.get('user')}: {r.get('comment')}" for r in revisions[:20])
 
         return {
             "platform": "wikipedia",
@@ -2102,10 +1991,12 @@ class WikipediaAdapter:
             "lang": lang,
             "url": f"https://{lang}.wikipedia.org/wiki/{title}",
             "total_revisions_indexed": len(revisions),
+            "revisions": revisions,
+            "source_url": api_url,
             "revert_count": reverts,
             "edit_war_index": edit_war_index,
             "editor_entropy": editor_entropy,
-            "verdict": "⚠️ ALTA POLARIZACIÓN / GUERRA DE EDICIÓN" if edit_war_index > 0.25 else "✅ EDICIÓN ESTABLE Y CONSENSUADA",
+            "verdict": "REVERT_PATTERNS_PRESENT" if edit_war_index > 0.25 else "NO_REVERT_PATTERN_IN_SAMPLE",
             "top_editors": sorted(editors.items(), key=lambda x: x[1], reverse=True)[:5],
             "content": comments_text,
             "text": comments_text,
@@ -2956,7 +2847,7 @@ def main(argv=None):
                 hn_info = HackerNewsAdapter.parse_url(target_url)
                 if hn_info:
                     if hn_info["type"] == "item":
-                        extracted_data = HackerNewsAdapter.fetch_item(hn_info["item_id"])
+                        extracted_data = HackerNewsAdapter.fetch_item(hn_info["item_id"], comment_limit=args.limit, depth=args.depth)
                         text_for_audit = extracted_data.get("text", "") + "\n" + "\n".join(c.get("body", "") for c in extracted_data.get("comments", []))
                         comments_for_astroturf = extracted_data.get("comments", [])
                     elif hn_info["type"] == "user":
@@ -2976,7 +2867,7 @@ def main(argv=None):
             elif platform == "telegram":
                 tg_info = TelegramAdapter.parse_url(target_url)
                 if tg_info:
-                    extracted_data = TelegramAdapter.fetch_channel(tg_info["channel"], tg_info.get("post_id"))
+                    extracted_data = TelegramAdapter.fetch_channel(tg_info["channel"], tg_info.get("post_id"), limit=args.limit)
                     text_for_audit = extracted_data.get("text", "")
 
             elif platform == "github":
@@ -3006,7 +2897,7 @@ def main(argv=None):
             elif platform == "wikipedia":
                 wiki_info = WikipediaAdapter.parse_url(target_url)
                 if wiki_info:
-                    extracted_data = WikipediaAdapter.fetch_revisions(wiki_info["lang"], wiki_info["title"])
+                    extracted_data = WikipediaAdapter.fetch_revisions(wiki_info["lang"], wiki_info["title"], limit=args.limit)
                     text_for_audit = extracted_data.get("content", "")
 
             if not extracted_data or extracted_data.get("error"):

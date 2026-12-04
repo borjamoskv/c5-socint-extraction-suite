@@ -108,8 +108,8 @@ local process with write access.
 | --- | --- |
 | X / Twitter | FxTwitter and syndication endpoints; posts, profiles, thread unfolding |
 | Substack | Public archive/post endpoints, HTML, comments, recommendations |
-| Reddit | Public JSON, with RSS/reader fallbacks; threads, subreddits, user activity |
-| YouTube | oEmbed metadata and available public transcripts |
+| Reddit | OAuth Data API; requires operator credentials; no RSS fallback |
+| YouTube | Public oEmbed video metadata; does not retrieve captions |
 | Hacker News | Algolia items and Firebase user profiles |
 | Bluesky | Public ATProto AppView posts and profiles |
 | Telegram | Public channel/message web previews |
@@ -155,6 +155,8 @@ For compatibility, `--burst-check`, `--lexical-check`, `--sentiment-check`, and
 `--merkle-seal` remain accepted. The corresponding analyses run automatically
 when input data is available, and extraction sealing is always enabled.
 `--limit` and `--depth` are adapter-specific, not global collection guarantees.
+Hacker News now bounds comment traversal and retains timestamps; Telegram and
+Wikipedia honor the collection limit.
 
 ## Development and verification
 
@@ -175,3 +177,34 @@ Offline tests do not establish live availability of all platform adapters.
 
 See [the seal format](docs/evidence-format.md), [LICENSE](LICENSE), and
 [SECURITY.md](SECURITY.md).
+
+## Live service checks
+
+The optional checker exercises all 11 adapter families (12 services because
+prediction markets include Polymarket and Manifold). It checks returned content
+and the final seal rather than treating HTTP 200 or an empty document as success.
+It is separate from offline CI and writes fresh captures to a new directory:
+
+```bash
+python3 scripts/check_live.py --live --targets tests/live_targets.json \
+  --output-dir live-check-2026-12-05
+```
+
+The example targets are public snapshots and may disappear or change. Results
+are observations from one execution, not a platform uptime guarantee. YouTube
+is reported as `metadata_only`; no web page or navigation text is presented as
+a transcript. See [the dated live-check report](docs/live-check-2026-12-05.md).
+
+Reddit's [official API guidance](https://support.reddithelp.com/hc/en-us/articles/16160319875092-Reddit-Data-API-Wiki)
+requires OAuth. Configure `REDDIT_ACCESS_TOKEN` and `REDDIT_USER_AGENT` in the
+process environment using your own authorized app. The latter should identify
+your app/version and Reddit contact as specified by Reddit. Credentials are
+never printed or stored in reports. Without them, the adapter returns a clear
+error before making a request. Native RSS was [retired on November 13, 2026](https://support.reddithelp.com/hc/en-us/articles/55472297340308-Changelog-November-10-2026);
+the adapter no longer retries RSS or routes API failures through a mirror.
+
+The default HTTP User-Agent identifies this project; `SOCINT_USER_AGENT` can
+supply an operator-specific contact. Wikimedia requires an [informative client
+identity](https://foundation.wikimedia.org/wiki/Policy:User-Agent_policy), not a
+browser impersonation. HTTP 429 stops retries and reports `Retry-After` when
+provided. A rate limit is not converted into a successful extraction.

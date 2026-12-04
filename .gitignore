@@ -47,5 +47,6 @@ socint_vault.db
 # Output reports
 *.json
 !tests/fixtures/*.json
+!tests/live_targets.json
 report_*.md
 extract_*.md
