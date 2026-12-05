@@ -2,7 +2,7 @@
 
 The catalog contains exactly **80 additional integrations: ten in each of eight families**. The original 11 adapter selectors remain separate.
 
-**69/80 integrations returned validated source data**: 56 `passed`, 12 `metadata_only`, and one `directory_only`. Eleven still require usable credentials and authorized targets. This is not an 80/80 authenticated or full-content pass.
+**71/80 integrations returned validated source data**: 58 `passed`, 12 `metadata_only`, and one `directory_only`. Nine still require usable credentials and authorized targets. This is not an 80/80 authenticated or full-content pass.
 
 These are bounded observations, normally up to three records. The consolidated matrix verifies original saved captures; consolidation does not issue new network requests. Every successful capture has a valid v2 Merkle seal and passes the current provider content contract. Original failures are retained.
 
@@ -14,7 +14,7 @@ These are bounded observations, normally up to three records. The consolidated m
 | forums | 10 | 10 | None on the selected public targets |
 | blogs | 10 | 10 | None on the selected public targets |
 | video | 10 | 10 | None on the selected public targets |
-| messaging | 10 | 4 | slack, rocketchat, mattermost, msteams, googlechat, webex |
+| messaging | 10 | 6 | rocketchat, mattermost, msteams, googlechat |
 | code | 10 | 10 | None on the selected public targets |
 | markets | 10 | 10 | None on the selected public targets |
 | wikis | 10 | 10 | None on the selected public targets |
@@ -24,7 +24,7 @@ These are bounded observations, normally up to three records. The consolidated m
 - Social: public notes/photo feeds and artwork metadata. TikTok requires an owned video through Display API; LinkedIn covers the authorized profile, not arbitrary people.
 - Forums and blogs: bounded public post/feed records; excerpts and pagination limits remain explicit.
 - Video: all ten integrations return metadata only, without captions or media downloads.
-- Messaging: Discord widget channel metadata, Matrix public room directory, Zulip public messages, and one authenticated controlled Twist comment. The Twist workspace has one member; its test content is synthetic, while the API call and persistence are real.
+- Messaging: Discord widget channel metadata, Matrix public room directory, Zulip public messages, and authenticated controlled messages from Twist, Webex and Slack. Twist and Webex used one-member spaces; Slack used a dedicated channel whose sole member was the test bot. Test content is synthetic, while the API calls and persistence are real.
 - Code: commit/project metadata or package versions, depending on the service.
 - Markets: four forecast services and six asset-price feeds. Asset prices are not probabilities.
 - Wikis: revision metadata, editor names where supplied and edit summaries; not article bodies.
@@ -41,11 +41,13 @@ These are bounded observations, normally up to three records. The consolidated m
 
 ## Account setup follow-up
 
-An operator-authorized receiving alias was created and external confirmation mail was delivered. Test accounts were created for Twist and Webex. Passwords and the Twist test token are stored encrypted outside the repository; no credentials are included in captures or this report.
+An operator-authorized receiving alias was created and external confirmation mail was delivered. Test accounts are available for Twist, Webex and Slack. Passwords and test API tokens are stored encrypted outside the repository; no credentials are included in captures or this report.
 
 Twist supplied a working personal test token with full scopes; only the adapter read was used for extraction. The separate setup created the controlled thread/comment. [Twist announces retirement on March 1, 2027](https://twist.com/help/articles/move-your-team-from-twist-to-todoist-comms-cAhB9a6GO); this adapter does not claim Todoist Comms compatibility.
 
-Slack registration stopped at a reCAPTCHA challenge. Pixelfed.social publishes a rule excluding AI agents, so an account was not created there. Webex registration and email confirmation succeeded, but its copy-only personal-token control could not transfer the token through the isolated browser clipboard: browser read permission was denied and the native clipboard remained unchanged. No token was retained and no authenticated Webex extraction is claimed. Other pending integrations still need provider-authorized API credentials and target resources; mailbox creation alone is not API authorization.
+The earlier Slack CAPTCHA and isolated Webex clipboard failures remain part of the setup history. Slack later reached email verification after human intervention; its internal app was installed and the production adapter matched the exact control message. Mac Maestro completed the Webex token transfer and native browser control assisted Slack controls that did not retain Mac Maestro selections. Webex supplied a 12-hour personal developer token, verified against the test account before creating a one-member room. Both fresh captures verify their Merkle seals. No adapter change was needed for these two successful reads.
+
+Pixelfed.social publishes a rule excluding AI agents, so an account was not created there. Other pending integrations still need provider-authorized API credentials and target resources; mailbox creation alone is not API authorization. A local Rocket.Chat installation was not started: no container runtime was running and the host had only 1.9 GiB available. No existing files were deleted to make space. A one-hour hosted Mattermost preview was provisioned with the provider's preloaded demo profile and data; this browser session is not counted as an authenticated adapter test.
 
 ## Offline and package verification
 
@@ -92,14 +94,14 @@ Slack registration stopped at a reCAPTCHA challenge. Pixelfed.social publishes a
 | `internetarchive` | `metadata_only` | 1 | `2026-12-05T00:08:03.199137+00:00` | `cb3a069f1147cf66362ce8189c6c45cbd5c447ec258e603bcf36ba28030b10a5` |
 | `ted` | `metadata_only` | 1 | `2026-12-05T00:08:04.362211+00:00` | `324872e61e445c86e3789f8cdc0eb738a3a7a1522b12ea70542381f7c9f130cf` |
 | `discord` | `metadata_only` | 3 | `2026-12-05T00:08:04.579721+00:00` | `28912e2d4e04a24f858fc986858ac09fbf30ee8c1d05c1002272d36d3b09702d` |
-| `slack` | `credentials_required` | — | `2026-12-05T00:08:05.196066+00:00` | `no capture` |
+| `slack` | `passed` | 2 | `2026-12-05T02:31:35.640955+00:00` | `f767cc3c4dcb26812de6f696b51875b264ba0a5bd539afe58ad69b11b163f726` |
 | `matrix` | `directory_only` | 3 | `2026-12-05T00:08:05.266726+00:00` | `66a63ad291be625f598d4f7c48ccf784974643dbff213a1ac025d1c94afc0708` |
 | `zulip` | `passed` | 3 | `2026-12-05T00:08:05.563001+00:00` | `e095e26c6cc22be432434536a4c8eceba51894d641de6653ba9d07e329c30ae1` |
 | `rocketchat` | `credentials_required` | — | `2026-12-05T00:08:06.359368+00:00` | `no capture` |
 | `mattermost` | `credentials_required` | — | `2026-12-05T00:08:06.429207+00:00` | `no capture` |
 | `msteams` | `credentials_required` | — | `2026-12-05T00:08:06.496878+00:00` | `no capture` |
 | `googlechat` | `credentials_required` | — | `2026-12-05T00:08:06.566233+00:00` | `no capture` |
-| `webex` | `credentials_required` | — | `2026-12-05T00:08:06.634584+00:00` | `no capture` |
+| `webex` | `passed` | 1 | `2026-12-05T02:08:24.714898+00:00` | `b182201697230520b1541fb852da2bf5efcf79aee459d7394f3a2435b0f34676` |
 | `twist` | `passed` | 1 | `2026-12-05T00:28:08.966985+00:00` | `5510dce33076b5d751a3c6a906faa269d4aabbe6df854f3a8615f9156e408f38` |
 | `gitlab` | `passed` | 3 | `2026-12-05T00:08:06.771728+00:00` | `bc8f459fde3cc882a73e8c48ced833b41e400888fc9338fea6035f5b37e406dc` |
 | `bitbucket` | `passed` | 3 | `2026-12-05T00:08:07.281920+00:00` | `7fb64329a8a68833cff829609d0008970dd184aa6106a9ce5ae5ad9fcfc90b11` |

@@ -9,15 +9,15 @@ Ten additional services are implemented with standard-library, read-only adapter
 | Discord | Public Python Discord guild widget: HTTP 200; three channels normalized and sealed | Channel metadata, not message content |
 | Matrix | matrix.org public room directory: HTTP 200; three rooms normalized and sealed | Directory metadata, not message content |
 | Zulip | chat.zulip.org web-public history: HTTP 200; three messages normalized and sealed | Public message text, author, topic and timestamp |
-| Slack | HTTP 200 with `not_authed`; no token configured | Authentication boundary only |
+| Slack | Initially `not_authed`; later exact control message returned with an installed internal bot | Real authenticated read in a dedicated bot-only channel |
 | Rocket.Chat | Public server history endpoint: HTTP 401; no token configured | Authentication boundary only |
 | Mattermost | Canonical current-user endpoint: HTTP 401; no token configured | Authentication boundary only |
 | Microsoft Teams | Microsoft Graph current-user chats: HTTP 401 | Authentication boundary only |
 | Google Chat | Space listing endpoint: HTTP 401 | Authentication boundary only |
-| Webex | Message endpoint: HTTP 401 | Authentication boundary only |
+| Webex | Initially HTTP 401; later exact control message returned with a personal developer token | Real authenticated read in a one-member test room |
 | Twist | Initially HTTP 403 without credentials; later one controlled comment returned through authenticated v3 API | Real authenticated read in an operator-owned, one-member test workspace |
 
-The initial three public captures verify their v2 Merkle seals. Seven integrations initially stopped with `credentials_required:`; separate unauthenticated probes are not history tests. A subsequent authorized Twist test returned and sealed one exact control comment. Six integrations still lack authenticated live history validation: Slack, Rocket.Chat, Mattermost, Microsoft Teams, Google Chat and Webex.
+The initial three public captures verify their v2 Merkle seals. Seven integrations initially stopped with `credentials_required:`; separate unauthenticated probes are not history tests. Subsequent authorized Twist, Webex and Slack tests returned and sealed exact control content. Four integrations still lack authenticated live history validation: Rocket.Chat, Mattermost, Microsoft Teams and Google Chat.
 
 The first Mattermost diagnostic used a channel name where the API needs a channel ID and returned 404. The adapter now requires an actual ID, either in the API URL or in `SOCINT_MATTERMOST_CHANNEL_ID`; a canonical `/api/v4/users/me/teams` probe independently returned 401. Webex and Twist unauthenticated probes did not identify a real accessible room/thread. Their responses establish only the missing-authentication boundary.
 
@@ -33,7 +33,7 @@ Discord exports widget channel names/IDs only; it does not retain widget member 
 
 ## Authorized message history
 
-Supply credentials through the process environment and choose only channels the operator is authorized to read. Do not put credentials in target URLs. The adapter does not obtain, refresh, request or expand scopes for tokens. The initial checks had no credentials; the later Twist validation used an operator-owned personal test token.
+Supply credentials through the process environment and choose only channels the operator is authorized to read. Do not put credentials in target URLs. The adapter does not obtain, refresh, request or expand scopes for tokens. The initial checks had no credentials; the later Twist and Webex validations used operator-owned personal test tokens, and Slack used an installed internal bot token.
 
 | Service | Credential variables | Target |
 | --- | --- | --- |
@@ -95,3 +95,12 @@ The offline tests cover all ten authenticated response shapes, the three public 
 ## Authenticated Twist follow-up
 
 At `2026-12-05T00:28:08.966985+00:00`, the installed adapter returned one controlled comment from an operator-owned one-member workspace. The content was created specifically for this test; it is not organic third-party conversation. The live read verified root `5510dce33076b5d751a3c6a906faa269d4aabbe6df854f3a8615f9156e408f38`. Credentials, account email and private workspace identifiers are excluded from this public report.
+
+## Authenticated Webex and Slack follow-up
+
+Webex used the official personal developer token, which expires after 12 hours. The account identity and one-member room membership were verified before a separate setup request created the control message. Mac Maestro transferred the token using the visible copy control; the earlier isolated clipboard failure remains recorded.
+
+Slack used an internal app created through the official app-manifest API after email verification. The bot was installed only in the test workspace with `channels:history`, `channels:read`, `channels:join`, `channels:manage` and `chat:write`. Setup created a dedicated channel and verified that its sole member was the test bot before posting the marker. The adapter only read history; the token itself also grants the listed setup/write capabilities. Native browser control supplemented Mac Maestro where dropdown actions did not retain their selection.
+
+- webex: `2026-12-05T02:08:24.714898+00:00`; status `passed`; 1 records; exact marker verified; root `b182201697230520b1541fb852da2bf5efcf79aee459d7394f3a2435b0f34676`.
+- slack: `2026-12-05T02:31:35.640955+00:00`; status `passed`; 2 records; exact marker verified; root `f767cc3c4dcb26812de6f696b51875b264ba0a5bd539afe58ad69b11b163f726`.
