@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from socint import core
 
 
-def evidence(item_id="1"):
+def evidence(item_id="1", **kwargs):
     return {
         "platform": "hackernews", "type": "item", "id": item_id,
         "url": f"https://news.ycombinator.com/item?id={item_id}",
@@ -116,7 +116,7 @@ class CliTests(unittest.TestCase):
         self.assertTrue(all(core.verify_merkle_seal(x) for x in result))
 
     def test_batch_failure_continues_and_returns_nonzero(self):
-        def fetch(item_id):
+        def fetch(item_id, **kwargs):
             if item_id == "1":
                 raise RuntimeError("fixture unavailable")
             return evidence(item_id)

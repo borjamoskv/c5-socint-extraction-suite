@@ -1,0 +1,62 @@
+[
+  {
+    "name": "x",
+    "platform": "x",
+    "url": "https://x.com/NASA"
+  },
+  {
+    "name": "substack",
+    "platform": "substack",
+    "url": "https://www.oneusefulthing.org/"
+  },
+  {
+    "name": "reddit",
+    "platform": "reddit",
+    "url": "https://www.reddit.com/r/Python/"
+  },
+  {
+    "name": "youtube",
+    "platform": "youtube",
+    "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw"
+  },
+  {
+    "name": "hackernews",
+    "platform": "hackernews",
+    "url": "https://news.ycombinator.com/item?id=8863"
+  },
+  {
+    "name": "bluesky",
+    "platform": "bluesky",
+    "url": "https://bsky.app/profile/bsky.app"
+  },
+  {
+    "name": "telegram",
+    "platform": "telegram",
+    "url": "https://t.me/s/telegram"
+  },
+  {
+    "name": "github",
+    "platform": "github",
+    "url": "https://github.com/python/cpython"
+  },
+  {
+    "name": "wikipedia",
+    "platform": "wikipedia",
+    "url": "https://en.wikipedia.org/wiki/Python_(programming_language)"
+  },
+  {
+    "name": "mastodon",
+    "platform": "mastodon",
+    "url": "https://mastodon.social/@Mastodon/117717532634152564"
+  },
+  {
+    "name": "polymarket",
+    "platform": "prediction",
+    "url": "https://polymarket.com/event/kraken-ipo-in-2025"
+  },
+  {
+    "name": "manifold",
+    "platform": "prediction",
+    "url": "https://manifold.markets/ManifoldSports/gamerlegion-vs-froglings-dreamleagu"
+  }
+]
