@@ -2,7 +2,7 @@
 """
 socint_extract.py - Suite Soberana de Inteligencia Social (SOCINT C5-REAL)
 Motor omnivectorial de extracción, normalización, detección de astroturfing y auditoría
-epistemológica de telemetría discursiva en 11 familias originales y 10 plataformas de blogs (stdlib pura):
+epistemológica de telemetría discursiva en 11 familias originales y 80 plataformas adicionales (stdlib pura):
 1. X (Twitter)
 2. Substack
 3. Reddit
@@ -37,11 +37,11 @@ import urllib.parse
 import urllib.error
 import xml.etree.ElementTree as ET
 from .parsers import TelegramPreviewParser
-from .feeds import BLOG_PLATFORMS, detect_blog_platform, fetch_blog
+from . import catalog
 
 USER_AGENT = os.environ.get(
     "SOCINT_USER_AGENT",
-    "C5SOCINTBot/1.6.0 (+https://github.com/borjamoskv/c5-socint-extraction-suite)",
+    "C5SOCINTBot/1.7.0 (+https://github.com/borjamoskv/c5-socint-extraction-suite)",
 )
 DEFAULT_DB_PATH = os.path.expanduser("~/.gemini/antigravity/socint_vault.db")
 
@@ -49,12 +49,16 @@ DEFAULT_DB_PATH = os.path.expanduser("~/.gemini/antigravity/socint_vault.db")
 # HTTP Helpers & Resilient Fetcher
 # -----------------------------------------------------------------------------
 
+class UnsafeRedirectError(RuntimeError):
+    """An authenticated or body-bearing request cannot change origins."""
+
+
 class _CredentialRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         original = urllib.parse.urlsplit(req.full_url)
         target = urllib.parse.urlsplit(newurl)
         if (original.scheme, original.netloc) != (target.scheme, target.netloc):
-            raise RuntimeError("Refusing a cross-origin redirect for an authenticated request")
+            raise UnsafeRedirectError("Refusing a cross-origin redirect for an authenticated request")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -62,7 +66,8 @@ class RateLimitError(RuntimeError):
     """The upstream asked this client to stop; adapters must not retry mirrors."""
 
 
-def http_get(url, headers=None, timeout=12, max_retries=2):
+def http_get(url, headers=None, timeout=12, max_retries=2, *, method=None, data=None, max_bytes=8_000_000):
+    """Bounded HTTP transport, including POST-based read-only query APIs."""
     req_headers = {
         "User-Agent": USER_AGENT,
         "Accept": "application/json, text/html, application/xml, */*",
@@ -71,13 +76,21 @@ def http_get(url, headers=None, timeout=12, max_retries=2):
     if headers:
         req_headers.update(headers)
 
-    req = urllib.request.Request(url, headers=req_headers)
+    for key, value in req_headers.items():
+        if not isinstance(key, str) or not re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+", key):
+            raise ValueError("Invalid HTTP header name")
+        if not isinstance(value, str) or any(ord(char) < 32 or ord(char) == 127 for char in value):
+            raise ValueError("Invalid HTTP header value")
+    req = urllib.request.Request(url, headers=req_headers, data=data, method=method)
     last_err = None
 
     for attempt in range(max_retries + 1):
         try:
             open_request = urllib.request.urlopen
-            if any(key.lower() == "authorization" for key in req_headers):
+            if data is not None or any(
+                key.lower() in ("authorization", "cookie", "client-id")
+                or key.lower().endswith(("-token", "-key")) for key in req_headers
+            ):
                 open_request = urllib.request.build_opener(_CredentialRedirectHandler()).open
             with open_request(req, timeout=timeout) as resp:
                 status = resp.status
@@ -85,11 +98,13 @@ def http_get(url, headers=None, timeout=12, max_retries=2):
                 charset = "utf-8"
                 if "charset=" in content_type.lower():
                     charset = content_type.lower().split("charset=")[-1].split(";")[0].strip()
-                data = resp.read()
+                response_bytes = resp.read(max_bytes + 1)
+                if len(response_bytes) > max_bytes:
+                    raise ValueError(f"HTTP response exceeds {max_bytes} bytes")
                 try:
-                    text = data.decode(charset)
+                    text = response_bytes.decode(charset)
                 except Exception:
-                    text = data.decode("utf-8", errors="replace")
+                    text = response_bytes.decode("utf-8", errors="replace")
                 return status, text, resp.headers
         except urllib.error.HTTPError as e:
             last_err = e
@@ -101,6 +116,8 @@ def http_get(url, headers=None, timeout=12, max_retries=2):
                 time.sleep(1.5 * (attempt + 1))
                 continue
             break
+        except (UnsafeRedirectError, ValueError):
+            raise
         except Exception as e:
             last_err = e
             if attempt < max_retries:
@@ -321,6 +338,24 @@ class ActorNetwork:
     @classmethod
     def extract_from_data(cls, data):
         net = cls()
+        if data.get("platform") in catalog.definitions():
+            records = data.get("items", data.get("posts", []))
+            for record in records:
+                actor = record.get("author")
+                if isinstance(actor, dict):
+                    actor = actor.get("handle") or actor.get("screen_name") or actor.get("name")
+                if not isinstance(actor, str) or not actor.strip() or actor in ("[deleted]", "[removed]"):
+                    continue
+                text = record.get("text") or record.get("content") or record.get("body") or ""
+                if not isinstance(text, str):
+                    continue
+                for mention in re.findall(r'(?:@|u/)([a-zA-Z0-9_\.\-]+)', text):
+                    net.add_interaction(actor, mention, rel_type="mentions")
+                for domain in re.findall(r'https?://([a-zA-Z0-9_\.\-]+)', text):
+                    if not any(skip in domain for skip in ["twitter.com", "x.com", "t.co", "fxtwitter.com"]):
+                        net.add_interaction(actor, f"domain:{domain}", rel_type="references_domain")
+            # Aggregate text combines authors and must not invent a shared actor.
+            return net
         author = data.get("author") or data.get("username") or data.get("channel") or "source_author"
 
         text = data.get("text") or data.get("content") or data.get("selftext") or data.get("description") or ""
@@ -2134,16 +2169,22 @@ def generate_markdown_report(data, epistemic_audit=None, astroturf_audit=None):
         "",
     ]
 
-    if data.get("platform") in BLOG_PLATFORMS:
-        lines.extend([
-            "## Public blog feed", "",
-            f"Source: {html.escape(data.get('source_url', ''))}", "",
-            data.get("coverage", "Publisher-provided feed content."), "",
-        ])
-        for index, post in enumerate(data.get("posts", []), 1):
+    if data.get("platform") in catalog.definitions():
+        lines.extend(["## Captured platform records", ""])
+        metadata = {key: data.get(key) for key in (
+            "family", "type", "extraction_status", "content_scope", "coverage",
+            "url", "source_url", "extracted_at", "captured_at",
+        )}
+        # Indented JSON preserves structured quotes/metrics and displays any
+        # untrusted HTML or Markdown literally, including embedded backticks.
+        lines.extend("    " + line for line in json.dumps(metadata, indent=2, ensure_ascii=False).splitlines())
+        lines.append("")
+        for index, post in enumerate(data.get("items", data.get("posts", [])), 1):
             lines.extend([f"### Entry {index}", ""])
-            metadata = f"{post.get('title', '')}\nAuthor: {post.get('author') or 'Unknown'}\nDate: {post.get('created_at') or 'Unknown'}\nURL: {post.get('url') or ''}\nScope: {post.get('content_scope')}"
-            lines.extend("    " + line for line in (metadata + "\n\n" + post.get("text", "")).splitlines())
+            display = f"{post.get('title', '')}\nAuthor: {post.get('author') or 'Unknown'}"
+            lines.extend("    " + line for line in display.splitlines())
+            lines.append("")
+            lines.extend("    " + line for line in json.dumps(post, indent=2, ensure_ascii=False).splitlines())
             lines.append("")
 
     elif plat == "X":
@@ -2628,20 +2669,28 @@ def generate_csv_report(data_list):
     import io
     out = io.StringIO()
     writer = csv.writer(out, quoting=csv.QUOTE_MINIMAL)
-    writer.writerow([
+    expansion_platforms = catalog.definitions()
+    expanded = any(item.get("platform") in expansion_platforms for item in data_list)
+    columns = [
         "platform", "url", "author", "extracted_at",
         "epistemic_snr", "astroturf_risk", "total_comments", "content_preview"
-    ])
+    ]
+    if expanded:
+        columns.extend(["family", "extraction_status", "content_scope", "coverage", "source_url", "records_json"])
+    writer.writerow(columns)
 
     for item in data_list:
-        author = item.get("author") or item.get("username") or item.get("channel") or "anon"
+        is_expansion = item.get("platform") in expansion_platforms
+        author = item.get("author") or item.get("username") or item.get("channel") or ("" if is_expansion else "anon")
         snr = item.get("epistemic_audit", {}).get("signal_ratio", "") if item.get("epistemic_audit") else ""
         astro = item.get("astroturf_audit", {}).get("astroturf_risk_score", "") if item.get("astroturf_audit") else ""
         comments_cnt = len(item.get("comments", []))
+        if is_expansion and "comments" not in item:
+            comments_cnt = ""
         content = item.get("text") or item.get("content") or item.get("selftext") or item.get("description") or ""
         preview = re.sub(r'\s+', ' ', content)[:200].strip()
 
-        writer.writerow([
+        row = [
             item.get("platform", ""),
             item.get("url", ""),
             author,
@@ -2650,7 +2699,19 @@ def generate_csv_report(data_list):
             astro,
             comments_cnt,
             preview
-        ])
+        ]
+        if is_expansion:
+            # The preview is a spreadsheet display field. Complete source
+            # values remain unmodified in records_json and sealed JSON.
+            row = ["'" + value if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@"))
+                   else value for value in row]
+        if expanded:
+            row.extend([item.get(key, "") if is_expansion else "" for key in (
+                "family", "extraction_status", "content_scope", "coverage", "source_url",
+            )])
+            row.append(json.dumps(item.get("items", item.get("posts", [])), ensure_ascii=False, allow_nan=False)
+                       if is_expansion else "")
+        writer.writerow(row)
 
     return out.getvalue()
 
@@ -2693,15 +2754,16 @@ def _verify_file(path):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Suite Soberana de Inteligencia Social (SOCINT C5-REAL): Extracción omnivectorial en 11 familias originales y 10 plataformas de blogs."
+        description="Suite Soberana de Inteligencia Social (SOCINT C5-REAL): Extracción omnivectorial en 11 familias originales y 80 plataformas adicionales."
     )
     mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--list-platforms", action="store_true", help="List the 80 additional platforms, capabilities and credentials as JSON.")
     mode.add_argument("--url", "-u", type=str, help="URL de la publicación, hilo, perfil o mercado a investigar.")
     mode.add_argument("--batch", "-b", type=str, help="Archivo con lista de URLs a procesar en lote.")
     parser.add_argument("--platform", "-p", choices=[
         "auto", "x", "substack", "reddit", "youtube", "hackernews",
         "bluesky", "telegram", "github", "mastodon", "prediction", "wikipedia"
-    ] + list(BLOG_PLATFORMS), default="auto", help="Plataforma de destino.")
+    ] + list(catalog.definitions()), default="auto", help="Plataforma de destino.")
     parser.add_argument("--limit", "-l", type=int, default=25, help="Límite de elementos a recuperar.")
     parser.add_argument("--depth", "-d", type=int, default=3, help="Profundidad de comentarios.")
     parser.add_argument("--format", "-f", choices=["json", "markdown", "html", "csv"], default="markdown", help="Formato de salida.")
@@ -2730,6 +2792,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.limit < 1 or args.depth < 0:
         parser.error("--limit must be positive and --depth must be non-negative")
+    if args.list_platforms:
+        print(json.dumps(catalog.definitions(), indent=2, ensure_ascii=False))
+        return 0
     if args.verify:
         return _verify_file(args.verify)
 
@@ -2774,12 +2839,19 @@ def main(argv=None):
     all_reports = []
     extracted_items_for_csv = []
 
-    for target_url in urls_to_process:
+    for target_index, target_url in enumerate(urls_to_process, 1):
+        if "://" in target_url or target_url.startswith("//"):
+            try:
+                catalog.validate_target(target_url)
+            except ValueError:
+                failures += 1
+                print(f"[!] Target {target_index}: invalid URL or embedded credentials", file=sys.stderr)
+                continue
         try:
             platform = args.platform
             if platform == "auto":
-                if detect_blog_platform(target_url):
-                    platform = detect_blog_platform(target_url)
+                if catalog.detect(target_url):
+                    platform = catalog.detect(target_url)
                 elif any(k in target_url for k in ["twitter.com", "x.com", "fxtwitter.com"]):
                     platform = "x"
                 elif "substack.com" in target_url or "/p/" in target_url:
@@ -2803,15 +2875,16 @@ def main(argv=None):
                 elif re.search(r"https?://[^/]+/@", target_url):
                     platform = "mastodon"
                 else:
-                    raise ValueError(f"Cannot detect platform for: {target_url}")
+                    raise ValueError("Cannot detect platform for this target")
 
             extracted_data = None
             text_for_audit = ""
             comments_for_astroturf = []
 
-            if platform in BLOG_PLATFORMS:
-                extracted_data = fetch_blog(platform, target_url, args.limit, http_get)
-                text_for_audit = extracted_data["text"]
+            if platform in catalog.definitions():
+                extracted_data = catalog.fetch(platform, target_url, args.limit, http_get)
+                extracted_data["captured_at"] = datetime.now(timezone.utc).isoformat()
+                text_for_audit = extracted_data.get("text") or extracted_data.get("content") or ""
 
             elif platform == "x":
                 kind, user, tweet_id = XAdapter.parse_url(target_url)
@@ -3000,7 +3073,11 @@ def main(argv=None):
 
         except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
             failures += 1
-            print(f"[!] {target_url}: {exc}", file=sys.stderr)
+            diagnostic = str(exc)
+            for name, value in os.environ.items():
+                if value and name.startswith(("SOCINT_", "REDDIT_")) and name.endswith(("TOKEN", "KEY", "SECRET", "PASSWORD")):
+                    diagnostic = diagnostic.replace(value, "[redacted]")
+            print(f"[!] Target {target_index}: {diagnostic}", file=sys.stderr)
 
     if failures == len(urls_to_process):
         return 1

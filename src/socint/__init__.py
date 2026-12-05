@@ -1,10 +1,10 @@
 """
 socint - Suite Soberana de Inteligencia Social (SOCINT C5-REAL)
 Motor omnivectorial de extracción, normalización, detección de astroturfing y auditoría
-epistemológica de telemetría discursiva en 11 familias originales y 10 plataformas de blogs (stdlib pura).
+epistemológica de telemetría discursiva en 11 familias originales y 80 plataformas adicionales (stdlib pura).
 """
 
-__version__ = "1.6.0"
+__version__ = "1.7.0"
 __author__ = "Borja Fernández Angulo"
 
 from .core import (

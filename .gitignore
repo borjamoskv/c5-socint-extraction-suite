@@ -52,3 +52,5 @@ report_*.md
 extract_*.md
 
 !tests/blog_targets.json
+
+!tests/expansion_targets.json

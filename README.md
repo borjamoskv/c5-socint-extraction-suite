@@ -158,31 +158,38 @@ when input data is available, and extraction sealing is always enabled.
 Hacker News now bounds comment traversal and retains timestamps; Telegram and
 Wikipedia honor the collection limit.
 
-## Ten additional blog platforms
+## 80 additional platforms
 
-Version 1.6 adds public RSS/Atom extraction for **WordPress, Ghost, Medium,
-DEV Community, Blogger, LiveJournal, Dreamwidth, Write.as, Bear Blog and Tumblr**.
-The original 11 adapter families remain available; the blog integrations add
-content extraction, not just candidate profile URLs.
+Version 1.7 implements **ten integrations in each of eight families**: social
+networks, forums, blogs, video, messaging, code, markets and wikis. They extend
+the original 11 adapter selectors. See [the complete platform catalog](docs/platform-catalog.md)
+for all 80 names, supported operations and access requirements.
 
 ```bash
+socint --list-platforms
 socint --url 'https://medium.com/@medium' --limit 3 --format json
-socint --platform ghost --url 'https://ghost.org/changelog/' --format markdown
+socint --platform gitlab --url 'https://gitlab.com/gitlab-org/gitlab' --limit 3
 socint --platform wordpress --url 'https://wordpress.org/news/' --save-vault
-python3 scripts/check_live.py --live --targets tests/blog_targets.json \
-  --output-dir blog-check-new
+python3 scripts/check_live.py --live --targets tests/expansion_targets.json \
+  --output-dir live-80-new
 ```
 
-Use a publication/archive URL or explicit public feed URL. Known managed
-hostnames are detected automatically; select `--platform` for custom domains.
-The ten selectors are `wordpress`, `ghost`, `medium`, `devto`, `blogger`,
-`livejournal`, `dreamwidth`, `writeas`, `bearblog`, and `tumblr`.
+Known managed hosts are detected automatically; select `--platform` for
+self-hosted services or custom domains. Target formats and environment variables
+are listed in the family documentation. Authenticated requests are restricted
+to the configured provider origin. Credentials embedded in URLs or invalid
+headers are rejected without being printed.
 
-Each entry preserves its source URL, title, supplied author/date and feed text.
-Feeds may contain excerpts: `content_scope` identifies the supplied field and
-never promises a complete article. Private content, comments and historical
-backfill are outside this integration. Missing authors/dates remain null.
-See [the ten-platform live report](docs/blog-platforms-2026-12-05.md).
+Coverage is explicit: feeds can contain excerpts, video services expose metadata,
+wiki services expose revision records, and code registries expose package metadata.
+Discord public widgets and Matrix public directories do not expose message history.
+Six market services expose asset quotes, not prediction probabilities. A missing
+credential or empty/error response is never a successful extraction.
+
+JSON and the vault preserve complete normalized captures. Markdown includes
+structured records; CSV appends scope fields and `records_json` for new
+integrations. Live checks run separately from offline CI and preserve failed
+attempts. See [the dated expansion report](docs/expansion-live-2026-12-05.md).
 
 ## Development and verification
 
