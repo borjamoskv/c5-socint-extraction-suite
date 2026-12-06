@@ -117,6 +117,52 @@ class CatalogTests(unittest.TestCase):
 
 
 class LiveCheckerTests(unittest.TestCase):
+    def test_exact_record_expectations_reject_broader_live_and_reused_captures(self):
+        for ids, expected_exit in ((['source-1'], 0), (['source-1', 'unrelated'], 1)):
+            for reuse in (False, True):
+                with self.subTest(ids=ids, reuse=reuse), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    data = capture()
+                    data['items'] = [dict(data['items'][0], id=value) for value in ids]
+                    data = core.seal_evidence(data)
+                    source = root / 'receipt.json'
+                    source.write_text(json.dumps(data))
+                    manifest = root / 'targets.json'
+                    manifest.write_text(json.dumps([{'name': 'vimeo', 'platform': 'vimeo',
+                                                    'url': data['url'], 'expected_ids': ['source-1']}]))
+                    output = root / 'results'
+                    argv = ['checker', '--live', '--targets', str(manifest), '--output-dir', str(output)]
+                    if reuse:
+                        argv += ['--reuse', 'vimeo=' + str(source)]
+
+                    def run(command, **kwargs):
+                        Path(command[-1]).write_text(json.dumps(data))
+                        return checker.subprocess.CompletedProcess(command, 0, '', '')
+
+                    with patch.object(sys, 'argv', argv), patch.object(checker.subprocess, 'run', side_effect=run) as execute, contextlib.redirect_stdout(io.StringIO()):
+                        self.assertEqual(checker.main(), expected_exit)
+                    self.assertEqual(execute.call_count, 0 if reuse else 1)
+                    row = json.loads((output / 'summary.json').read_text())['results'][0]
+                    self.assertEqual(row['status'], 'metadata_only' if expected_exit == 0 else 'failed')
+                    if expected_exit:
+                        self.assertNotIn('merkle_root', row)
+                        self.assertIn('expected_ids', row['diagnostic'])
+
+    def test_invalid_exact_record_expectations_fail_before_request(self):
+        for ids in ([], 'source-1', ['duplicate', 'duplicate'], [None], ['a', 'b', 'c', 'd']):
+            with self.subTest(ids=ids), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                manifest = root / 'targets.json'
+                manifest.write_text(json.dumps([{'name': 'vimeo', 'platform': 'vimeo',
+                                                'url': capture()['url'], 'expected_ids': ids}]))
+                argv = ['checker', '--live', '--targets', str(manifest), '--output-dir', str(root / 'out')]
+                with patch.object(sys, 'argv', argv), patch.object(checker.subprocess, 'run') as run, contextlib.redirect_stderr(io.StringIO()):
+                    with self.assertRaises(SystemExit) as caught:
+                        checker.main()
+                    self.assertEqual(caught.exception.code, 2)
+                    run.assert_not_called()
+                self.assertFalse((root / 'out').exists())
+
     def test_seal_and_scope_are_checked(self):
         metadata = core.seal_evidence(capture())
         self.assertEqual(checker.assess('vimeo', metadata, 3), 'metadata_only')
