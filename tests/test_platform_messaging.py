@@ -104,6 +104,51 @@ class MessagingTests(unittest.TestCase):
         self.assertEqual(result['items'][0]['text'], 'Message')
         self.assertEqual(result['items'][0]['created_at'], '1970-01-01T00:00:00+00:00')
 
+    def test_slack_permalink_and_exported_item_url_select_exact_message(self):
+        stamp = '1796437895.123456'
+        message = {'ts': stamp, 'text': 'Requested message', 'user': 'author'}
+        targets = ['https://workspace.slack.com/archives/C1/p1796437895123456',
+                   'https://slack.com/api/conversations.history?channel=C1&latest=' + stamp + '&inclusive=true&limit=1']
+        for target in targets:
+            with self.subTest(target=target), patch.dict(os.environ, {'SOCINT_SLACK_TOKEN': 'test-token'}):
+                get = Mock(return_value=(200, json.dumps({'ok': True, 'messages': [message]}), {}))
+                result = messaging.fetch('slack', target, 25, get)
+                params = parse_qs(urlsplit(get.call_args.args[0]).query)
+                self.assertEqual(params, {'channel': ['C1'], 'oldest': [stamp], 'latest': [stamp],
+                                          'inclusive': ['true'], 'limit': ['1']})
+                self.assertEqual(result['type'], 'message')
+                self.assertEqual([item['id'] for item in result['items']], [stamp])
+                self.assertEqual(get.call_count, 1)
+                round_trip = messaging.fetch('slack', result['items'][0]['url'], 25, get)
+                self.assertEqual(round_trip['items'], result['items'])
+
+    def test_slack_exact_message_rejects_missing_mismatched_or_extra_rows(self):
+        message = {'ts': '1796437895.123456', 'text': 'Requested message'}
+        other = {'ts': '1796437895.123457', 'text': 'Unrelated message'}
+        for rows in ([], [other], [message, other]):
+            with self.subTest(rows=rows), patch.dict(os.environ, {'SOCINT_SLACK_TOKEN': 'test-token'}):
+                get = Mock(return_value=(200, json.dumps({'ok': True, 'messages': rows}), {}))
+                with self.assertRaisesRegex(ValueError, 'requested message'):
+                    messaging.fetch('slack', 'https://workspace.slack.com/archives/C1/p1796437895123456', 3, get)
+                self.assertEqual(get.call_count, 1)
+
+    def test_slack_invalid_targets_do_not_fall_back_to_environment_channel(self):
+        targets = ['https://workspace.slack.com/archives/C1/not-a-message',
+                   'https://workspace.slack.com/archives/C1/p1796437895123456/extra',
+                   'https://workspace.slack.com/archives/C1?channel=C2',
+                   'https://workspace.slack.com/archives/C1/p1796437895123456?thread_ts=1796437890.000000',
+                   'https://slack.com/api/conversations.history?channel=C1&channel=C2',
+                   'https://slack.com/api/conversations.history?channel=',
+                   'https://slack.com/api/conversations.history?channel=C1&latest=1796437895.123456',
+                   'https://slack.com/api/conversations.history?channel=C1&latest=invalid&inclusive=true&limit=1',
+                   'https://slack.com/api/conversations.history?channel=C1&latest=1796437895.123456&oldest=1796437890.000000&inclusive=true&limit=1']
+        for target in targets:
+            with self.subTest(target=target), patch.dict(os.environ, {'SOCINT_SLACK_TOKEN': 'test-token', 'SOCINT_SLACK_CHANNEL_ID': 'C9'}):
+                get = Mock()
+                with self.assertRaises(ValueError):
+                    messaging.fetch('slack', target, 3, get)
+                get.assert_not_called()
+
     def test_all_ten_authorized_history_shapes(self):
         cases = {
             'discord': ('https://discord.com/channels/1/2', {'SOCINT_DISCORD_TOKEN': 'test-token'},

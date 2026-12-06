@@ -60,12 +60,20 @@ def failure_status(diagnostic):
     return 'failed'
 
 
+def assert_target(target, data):
+    if data.get('url', '').rstrip('/') != target['url'].rstrip('/'):
+        raise ValueError('Capture target does not match the requested URL')
+    if 'expected_ids' in target:
+        items = data.get('items')
+        if not isinstance(items, list) or [item.get('id') for item in items] != target['expected_ids']:
+            raise ValueError('Capture records do not match expected_ids exactly')
+
+
 def reused_capture(path, target, limit, max_age):
     """Reuse a sealed live receipt with its original timestamp, never a new probe."""
     data = json.loads(path.read_text(encoding='utf-8'))
     status = assess(target['platform'], data, limit)
-    if data.get('url', '').rstrip('/') != target['url'].rstrip('/'):
-        raise ValueError('Reused capture target does not match the requested URL')
+    assert_target(target, data)
     captured_at = data.get('captured_at') or data.get('extracted_at')
     if not isinstance(captured_at, str) or not captured_at:
         raise ValueError('Reused capture does not contain its original capture time')
@@ -101,6 +109,13 @@ def main():
         parser.error('Each target needs nonempty name, platform and URL strings')
     if len({target['name'] for target in targets}) != len(targets):
         parser.error('Target names must be unique')
+    for target in targets:
+        if 'expected_ids' in target:
+            ids = target['expected_ids']
+            if (not isinstance(ids, list) or not ids or len(ids) > args.limit
+                    or any(not isinstance(value, str) or not value for value in ids)
+                    or len(set(ids)) != len(ids)):
+                parser.error('expected_ids must be a nonempty list of unique strings within --limit')
     try:
         for target in targets:
             # Validate before serializing a row: even rejected inputs must not
@@ -144,6 +159,7 @@ def main():
                 else:
                     data = json.loads(report.read_text(encoding='utf-8'))
                     row['status'] = assess(target['platform'], data, args.limit)
+                    assert_target(target, data)
                     row['captured_at'] = data.get('captured_at') or data.get('extracted_at')
             if row['status'] in SUCCESS_STATUSES:
                 row['evidence_file'] = report.name

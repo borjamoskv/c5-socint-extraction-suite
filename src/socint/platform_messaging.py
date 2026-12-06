@@ -22,7 +22,7 @@ PLATFORMS = {
         'Public guild widget metadata; channel history requires an authorized bot and message-content permissions.'),
     'slack': _spec('Slack', ['slack.com'], 'https://slack.com/api/conversations.history',
         'https://docs.slack.dev/reference/methods/conversations.history/', 'token',
-        ['SOCINT_SLACK_TOKEN'], 'Authorized channel history; no private-workspace discovery.'),
+        ['SOCINT_SLACK_TOKEN'], 'Authorized channel history or an exact top-level message; thread replies are not expanded.'),
     'matrix': _spec('Matrix', ['matrix.org', 'matrix.to'],
         'https://matrix.org/_matrix/client/v3/publicRooms',
         'https://spec.matrix.org/latest/client-server-api/#get_matrixclientv3publicrooms',
@@ -178,6 +178,60 @@ def _result(platform, url, source, items, limit, metadata=False, public=False, k
                 coverage=PLATFORMS[platform]['coverage'])
 
 
+def _slack_target(parsed):
+    """Resolve explicit selectors before considering an environment default."""
+    query = parse_qs(parsed.query, keep_blank_values=True)
+    for key in ('channel', 'cid', 'latest', 'oldest', 'inclusive', 'limit', 'thread_ts'):
+        if key in query and (len(query[key]) != 1 or not query[key][0]):
+            raise ValueError('Slack URL contains an ambiguous or empty selector')
+    archive = re.fullmatch(r'/archives/([CGD][A-Z0-9]+)(?:/p(\d{7,}))?/?', parsed.path)
+    client = re.fullmatch(r'/client/[^/]+/([CGD][A-Z0-9]+)/?', parsed.path)
+    message_ts = None
+    if archive or client:
+        channel = (archive or client).group(1)
+        if archive and archive.group(2):
+            digits = archive.group(2)
+            message_ts = digits[:-6] + '.' + digits[-6:]
+        if any(query.get(key, [channel])[0] != channel for key in ('channel', 'cid')):
+            raise ValueError('Slack URL contains conflicting channel selectors')
+    elif parsed.path in ('', '/', '/api/conversations.history'):
+        channel = _target(_param(parsed, 'channel', 'SOCINT_SLACK_CHANNEL_ID'), 'Slack channel ID')
+    else:
+        raise ValueError('Unsupported Slack URL; use a channel URL or a top-level message permalink')
+    if not re.fullmatch(r'[CGD][A-Z0-9]+', channel):
+        raise ValueError('Invalid Slack channel ID')
+    timestamps = [query[key][0] for key in ('oldest', 'latest') if key in query]
+    if timestamps:
+        if any(not re.fullmatch(r'\d+\.\d{6}', stamp) for stamp in timestamps):
+            raise ValueError('Invalid Slack message timestamp')
+        if len(set(timestamps + ([message_ts] if message_ts else []))) != 1:
+            raise ValueError('Slack URL contains conflicting message selectors')
+        if query.get('inclusive') != ['true'] or query.get('limit') != ['1']:
+            raise ValueError('Slack timestamp URLs require inclusive=true and limit=1')
+        message_ts = timestamps[0]
+    if 'thread_ts' in query and query['thread_ts'][0] != message_ts:
+        raise ValueError('Slack thread replies require conversations.replies; they are not channel-history messages')
+    return channel, message_ts
+
+
+def _slack(parsed, url, limit, get):
+    _fixed_host(parsed, 'slack.com')
+    token = _require('SOCINT_SLACK_TOKEN')[0]
+    channel, message_ts = _slack_target(parsed)
+    params = {'channel': channel, 'limit': min(limit, 100)}
+    if message_ts:
+        params.update(oldest=message_ts, latest=message_ts, inclusive='true', limit=1)
+    endpoint = 'https://slack.com/api/conversations.history'
+    source = endpoint + '?' + urlencode(params)
+    rows = _list(_json(get, source, {'Authorization': 'Bearer ' + token}), 'messages')
+    if message_ts and (len(rows) != 1 or str(rows[0].get('ts')) != message_ts):
+        raise ValueError('Slack response does not match the requested message')
+    items = [_item(row.get('ts'), endpoint + '?' + urlencode({'channel': channel, 'latest': row.get('ts'),
+                   'inclusive': 'true', 'limit': 1}), row.get('text'), row.get('user') or row.get('bot_id'),
+                   _date(row.get('ts'))) for row in rows]
+    return _result('slack', url, source, items, limit, kind='message' if message_ts else 'messages')
+
+
 def _discord(parsed, url, limit, get):
     _fixed_host(parsed, 'discord.com', 'discordapp.com')
     widget = re.fullmatch(r'/api/(?:v\d+/)?guilds/(\d+)/widget\.json', parsed.path)
@@ -278,15 +332,8 @@ def fetch(platform, url, limit, get):
     if platform == 'zulip':
         return _zulip(parsed, url, limit, get)
     if platform == 'slack':
-        _fixed_host(parsed, 'slack.com')
-        token = _require('SOCINT_SLACK_TOKEN')[0]
-        match = re.search(r'/(?:archives|client/[^/]+)/(C[A-Z0-9]+|G[A-Z0-9]+)', parsed.path)
-        channel = _target(match.group(1) if match else _param(parsed, 'channel', 'SOCINT_SLACK_CHANNEL_ID'), 'Slack channel ID')
-        source = 'https://slack.com/api/conversations.history?' + urlencode({'channel': channel, 'limit': min(limit, 100)})
-        rows = _list(_json(get, source, {'Authorization': 'Bearer ' + token}), 'messages')
-        items = [_item(row.get('ts'), source.split('?')[0] + '?' + urlencode({'channel': channel, 'latest': row.get('ts'), 'inclusive': 'true', 'limit': 1}),
-                       row.get('text'), row.get('user') or row.get('bot_id'), _date(row.get('ts'))) for row in rows]
-    elif platform == 'rocketchat':
+        return _slack(parsed, url, limit, get)
+    if platform == 'rocketchat':
         token, user = _require('SOCINT_ROCKETCHAT_TOKEN', 'SOCINT_ROCKETCHAT_USER_ID')
         base = _instance(parsed, 'ROCKETCHAT')
         match = re.fullmatch(r'/channel/([^/]+)', parsed.path)
