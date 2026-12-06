@@ -1,0 +1,482 @@
+[
+  {
+    "name": "tiktok",
+    "platform": "tiktok",
+    "family": "social",
+    "url": "https://www.tiktok.com/@scout2015/video/6718335390845095173"
+  },
+  {
+    "name": "flickr",
+    "platform": "flickr",
+    "family": "social",
+    "url": "https://www.flickr.com/services/feeds/photos_public.gne?tags=nature"
+  },
+  {
+    "name": "deviantart",
+    "platform": "deviantart",
+    "family": "social",
+    "url": "https://www.deviantart.com/team/art/Fella-Celebrates-100k-971957229"
+  },
+  {
+    "name": "pixelfed",
+    "platform": "pixelfed",
+    "family": "social",
+    "url": "https://pixelfed.social"
+  },
+  {
+    "name": "akkoma",
+    "platform": "akkoma",
+    "family": "social",
+    "url": "https://pleroma.envs.net"
+  },
+  {
+    "name": "misskey",
+    "platform": "misskey",
+    "family": "social",
+    "url": "https://misskey.io"
+  },
+  {
+    "name": "friendica",
+    "platform": "friendica",
+    "family": "social",
+    "url": "https://friendica.world"
+  },
+  {
+    "name": "linkedin",
+    "platform": "linkedin",
+    "family": "social",
+    "url": "https://www.linkedin.com/me"
+  },
+  {
+    "name": "pinterest",
+    "platform": "pinterest",
+    "family": "social",
+    "url": "https://www.pinterest.com/me"
+  },
+  {
+    "name": "threads",
+    "platform": "threads",
+    "family": "social",
+    "url": "https://www.threads.com/me"
+  },
+  {
+    "name": "discourse",
+    "platform": "discourse",
+    "family": "forums",
+    "url": "https://meta.discourse.org/"
+  },
+  {
+    "name": "lemmy",
+    "platform": "lemmy",
+    "family": "forums",
+    "url": "https://lemmy.world/c/technology"
+  },
+  {
+    "name": "stackexchange",
+    "platform": "stackexchange",
+    "family": "forums",
+    "url": "https://stackoverflow.com/questions/tagged/python"
+  },
+  {
+    "name": "lobsters",
+    "platform": "lobsters",
+    "family": "forums",
+    "url": "https://lobste.rs/newest"
+  },
+  {
+    "name": "slashdot",
+    "platform": "slashdot",
+    "family": "forums",
+    "url": "https://slashdot.org/"
+  },
+  {
+    "name": "4chan",
+    "platform": "4chan",
+    "family": "forums",
+    "url": "https://boards.4chan.org/sci/"
+  },
+  {
+    "name": "nodebb",
+    "platform": "nodebb",
+    "family": "forums",
+    "url": "https://community.nodebb.org/recent"
+  },
+  {
+    "name": "flarum",
+    "platform": "flarum",
+    "family": "forums",
+    "url": "https://discuss.flarum.org/"
+  },
+  {
+    "name": "tildes",
+    "platform": "tildes",
+    "family": "forums",
+    "url": "https://tildes.net/"
+  },
+  {
+    "name": "lesswrong",
+    "platform": "lesswrong",
+    "family": "forums",
+    "url": "https://www.lesswrong.com/"
+  },
+  {
+    "name": "vimeo",
+    "platform": "vimeo",
+    "family": "video",
+    "url": "https://vimeo.com/76979871"
+  },
+  {
+    "name": "dailymotion",
+    "platform": "dailymotion",
+    "family": "video",
+    "url": "https://www.dailymotion.com/video/x84qh53"
+  },
+  {
+    "name": "peertube",
+    "platform": "peertube",
+    "family": "video",
+    "url": "https://framatube.org/w/9yYT9axUFap2FiT2QKL73Z"
+  },
+  {
+    "name": "odysee",
+    "platform": "odysee",
+    "family": "video",
+    "url": "https://odysee.com/odysee:7a416c44a6888d94fe045241bbac055c726332aa"
+  },
+  {
+    "name": "rumble",
+    "platform": "rumble",
+    "family": "video",
+    "url": "https://rumble.com/embed/v2g83rt/"
+  },
+  {
+    "name": "bilibili",
+    "platform": "bilibili",
+    "family": "video",
+    "url": "https://www.bilibili.com/video/BV1gk4y1w7vn"
+  },
+  {
+    "name": "coub",
+    "platform": "coub",
+    "family": "video",
+    "url": "https://coub.com/view/341gml"
+  },
+  {
+    "name": "streamable",
+    "platform": "streamable",
+    "family": "video",
+    "url": "https://streamable.com/hn8hq"
+  },
+  {
+    "name": "internetarchive",
+    "platform": "internetarchive",
+    "family": "video",
+    "url": "https://archive.org/details/BigBuckBunny_328"
+  },
+  {
+    "name": "ted",
+    "platform": "ted",
+    "family": "video",
+    "url": "https://www.ted.com/talks/ken_robinson_do_schools_kill_creativity"
+  },
+  {
+    "name": "discord",
+    "platform": "discord",
+    "family": "messaging",
+    "url": "https://discord.com/api/v10/guilds/267624335836053506/widget.json"
+  },
+  {
+    "name": "slack",
+    "platform": "slack",
+    "family": "messaging",
+    "url": "https://slack.com/api/conversations.history"
+  },
+  {
+    "name": "matrix",
+    "platform": "matrix",
+    "family": "messaging",
+    "url": "https://matrix.org/_matrix/client/v3/publicRooms"
+  },
+  {
+    "name": "zulip",
+    "platform": "zulip",
+    "family": "messaging",
+    "url": "https://chat.zulip.org/"
+  },
+  {
+    "name": "rocketchat",
+    "platform": "rocketchat",
+    "family": "messaging",
+    "url": "https://open.rocket.chat/channel/general"
+  },
+  {
+    "name": "mattermost",
+    "platform": "mattermost",
+    "family": "messaging",
+    "url": "https://community.mattermost.com/"
+  },
+  {
+    "name": "msteams",
+    "platform": "msteams",
+    "family": "messaging",
+    "url": "https://graph.microsoft.com/v1.0/me/chats"
+  },
+  {
+    "name": "googlechat",
+    "platform": "googlechat",
+    "family": "messaging",
+    "url": "https://chat.googleapis.com/v1/spaces"
+  },
+  {
+    "name": "webex",
+    "platform": "webex",
+    "family": "messaging",
+    "url": "https://webexapis.com/v1/messages"
+  },
+  {
+    "name": "twist",
+    "platform": "twist",
+    "family": "messaging",
+    "url": "https://api.twist.com/api/v3/comments/get"
+  },
+  {
+    "name": "gitlab",
+    "platform": "gitlab",
+    "family": "code",
+    "url": "https://gitlab.com/gitlab-org/gitlab"
+  },
+  {
+    "name": "bitbucket",
+    "platform": "bitbucket",
+    "family": "code",
+    "url": "https://bitbucket.org/atlassian/bitbucket-upload-file"
+  },
+  {
+    "name": "codeberg",
+    "platform": "codeberg",
+    "family": "code",
+    "url": "https://codeberg.org/forgejo/forgejo"
+  },
+  {
+    "name": "huggingface",
+    "platform": "huggingface",
+    "family": "code",
+    "url": "https://huggingface.co/openai-community/gpt2"
+  },
+  {
+    "name": "npm",
+    "platform": "npm",
+    "family": "code",
+    "url": "https://www.npmjs.com/package/express"
+  },
+  {
+    "name": "pypi",
+    "platform": "pypi",
+    "family": "code",
+    "url": "https://pypi.org/project/requests/"
+  },
+  {
+    "name": "cratesio",
+    "platform": "cratesio",
+    "family": "code",
+    "url": "https://crates.io/crates/serde"
+  },
+  {
+    "name": "rubygems",
+    "platform": "rubygems",
+    "family": "code",
+    "url": "https://rubygems.org/gems/rails"
+  },
+  {
+    "name": "packagist",
+    "platform": "packagist",
+    "family": "code",
+    "url": "https://packagist.org/packages/monolog/monolog"
+  },
+  {
+    "name": "nuget",
+    "platform": "nuget",
+    "family": "code",
+    "url": "https://www.nuget.org/packages/Newtonsoft.Json"
+  },
+  {
+    "name": "kalshi",
+    "platform": "kalshi",
+    "family": "markets",
+    "url": "https://external-api.kalshi.com/trade-api/v2/markets?status=open"
+  },
+  {
+    "name": "metaculus",
+    "platform": "metaculus",
+    "family": "markets",
+    "url": "https://www.metaculus.com/api/posts/?forecast_type=binary"
+  },
+  {
+    "name": "predictit",
+    "platform": "predictit",
+    "family": "markets",
+    "url": "https://www.predictit.org/api/marketdata/all/"
+  },
+  {
+    "name": "limitless",
+    "platform": "limitless",
+    "family": "markets",
+    "url": "https://api.limitless.exchange/markets/active"
+  },
+  {
+    "name": "coingecko",
+    "platform": "coingecko",
+    "family": "markets",
+    "url": "https://www.coingecko.com/en/coins/bitcoin"
+  },
+  {
+    "name": "coinbase",
+    "platform": "coinbase",
+    "family": "markets",
+    "url": "https://api.coinbase.com/v2/prices/BTC-USD/spot"
+  },
+  {
+    "name": "kraken",
+    "platform": "kraken",
+    "family": "markets",
+    "url": "https://api.kraken.com/0/public/Ticker?pair=XBTUSD"
+  },
+  {
+    "name": "binance",
+    "platform": "binance",
+    "family": "markets",
+    "url": "https://api.binance.com/api/v3/ticker/24hr?symbol=BTCUSDT"
+  },
+  {
+    "name": "bitstamp",
+    "platform": "bitstamp",
+    "family": "markets",
+    "url": "https://www.bitstamp.net/api/v2/ticker/btcusd/"
+  },
+  {
+    "name": "deribit",
+    "platform": "deribit",
+    "family": "markets",
+    "url": "https://www.deribit.com/api/v2/public/ticker?instrument_name=BTC-PERPETUAL"
+  },
+  {
+    "name": "wikidata",
+    "platform": "wikidata",
+    "family": "wikis",
+    "url": "https://www.wikidata.org/wiki/Q42"
+  },
+  {
+    "name": "fandom",
+    "platform": "fandom",
+    "family": "wikis",
+    "url": "https://starwars.fandom.com/wiki/Darth_Vader"
+  },
+  {
+    "name": "miraheze",
+    "platform": "miraheze",
+    "family": "wikis",
+    "url": "https://meta.miraheze.org/wiki/Miraheze"
+  },
+  {
+    "name": "wikigg",
+    "platform": "wikigg",
+    "family": "wikis",
+    "url": "https://terraria.wiki.gg/wiki/Terraria"
+  },
+  {
+    "name": "archwiki",
+    "platform": "archwiki",
+    "family": "wikis",
+    "url": "https://wiki.archlinux.org/title/Arch_Linux"
+  },
+  {
+    "name": "wikisource",
+    "platform": "wikisource",
+    "family": "wikis",
+    "url": "https://en.wikisource.org/wiki/The_Time_Machine"
+  },
+  {
+    "name": "uesp",
+    "platform": "uesp",
+    "family": "wikis",
+    "url": "https://en.uesp.net/wiki/Skyrim:Skyrim"
+  },
+  {
+    "name": "openstreetmap",
+    "platform": "openstreetmap",
+    "family": "wikis",
+    "url": "https://wiki.openstreetmap.org/wiki/Map_features"
+  },
+  {
+    "name": "wiktionary",
+    "platform": "wiktionary",
+    "family": "wikis",
+    "url": "https://en.wiktionary.org/wiki/dictionary"
+  },
+  {
+    "name": "commons",
+    "platform": "commons",
+    "family": "wikis",
+    "url": "https://commons.wikimedia.org/wiki/Commons:Welcome"
+  },
+  {
+    "name": "wordpress",
+    "platform": "wordpress",
+    "family": "blogs",
+    "url": "https://wordpress.org/news/"
+  },
+  {
+    "name": "ghost",
+    "platform": "ghost",
+    "family": "blogs",
+    "url": "https://ghost.org/changelog/"
+  },
+  {
+    "name": "medium",
+    "platform": "medium",
+    "family": "blogs",
+    "url": "https://medium.com/@medium"
+  },
+  {
+    "name": "devto",
+    "platform": "devto",
+    "family": "blogs",
+    "url": "https://dev.to"
+  },
+  {
+    "name": "blogger",
+    "platform": "blogger",
+    "family": "blogs",
+    "url": "https://blogger.googleblog.com"
+  },
+  {
+    "name": "livejournal",
+    "platform": "livejournal",
+    "family": "blogs",
+    "url": "https://ohnotheydidnt.livejournal.com"
+  },
+  {
+    "name": "dreamwidth",
+    "platform": "dreamwidth",
+    "family": "blogs",
+    "url": "https://dw-news.dreamwidth.org"
+  },
+  {
+    "name": "writeas",
+    "platform": "writeas",
+    "family": "blogs",
+    "url": "https://write.as/blog"
+  },
+  {
+    "name": "bearblog",
+    "platform": "bearblog",
+    "family": "blogs",
+    "url": "https://herman.bearblog.dev"
+  },
+  {
+    "name": "tumblr",
+    "platform": "tumblr",
+    "family": "blogs",
+    "url": "https://engineering.tumblr.com"
+  }
+]

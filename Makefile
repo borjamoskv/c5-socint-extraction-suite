@@ -6,7 +6,7 @@ test:
 	$(PYTHON) -m unittest discover -s tests -v
 
 check: test
-	$(PYTHON) -m py_compile src/socint/*.py bin/socint tests/*.py
+	$(PYTHON) -m py_compile src/socint/*.py bin/socint tests/*.py scripts/*.py
 
 lint:
 	ruff check .
