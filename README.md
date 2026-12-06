@@ -1,11 +1,33 @@
 # c5-socint-extraction-suite
 
-A Python standard-library toolkit for collecting public social data, exploring
-interaction patterns, and preserving verifiable local evidence captures.
+A Python toolkit for collecting bounded records from public sources and
+authorized APIs, analyzing interaction patterns, and preserving locally
+verifiable evidence in JSON or SQLite.
 
-**Python 3.9+ · No third-party runtime dependencies · MIT license**
+**Version 1.7.0 · Python 3.9+ · No third-party runtime dependencies · MIT license**
 
 By Borja Fernández Angulo, researcher in complex systems.
+
+## Platform coverage
+
+Version 1.7.0 includes **11 core adapter families** and **80 additional
+integrations** across social networks, forums, blogs, video, messaging, code,
+markets, and wikis. See the [integration catalog](docs/platform-catalog.md) for
+each provider's access requirements and capture scope.
+
+The live report dated 5 December 2026 records **71 verified captures across 80
+additional integrations**, measured on selected targets.
+
+| Live result | Integrations |
+| --- | ---: |
+| Data records (`passed`) | 58 |
+| Metadata only | 12 |
+| Directory only | 1 |
+| Authorized live validation pending | 9 |
+
+The [live validation matrix](docs/expansion-live-2026-12-05.md) lists the targets,
+observed scopes, and pending integrations. Core adapter results are recorded in
+the [separate live report](docs/live-check-2026-12-05.md).
 
 ## Install and run
 
@@ -160,10 +182,7 @@ Wikipedia honor the collection limit.
 
 ## 80 additional platforms
 
-Version 1.7 implements **ten integrations in each of eight families**: social
-networks, forums, blogs, video, messaging, code, markets and wikis. They extend
-the original 11 adapter selectors. See [the complete platform catalog](docs/platform-catalog.md)
-for all 80 names, supported operations and access requirements.
+The installed catalog lists the additional integrations and their requirements.
 
 ```bash
 socint --list-platforms
@@ -206,7 +225,9 @@ collisions, tampering, malformed verification files, batch output, process exit
 codes, capture retention, additive migration, and complete-document storage.
 All tests use synthetic fixtures and temporary databases. CI runs discovery,
 compilation, lint, and installation on Ubuntu 24.04 and macOS 15 Intel with Python 3.9–3.13.
-Offline tests do not establish live availability of all platform adapters.
+The expansion commit `8a44292` passed all 10 offline matrix jobs in the
+[PR #2 CI run](https://github.com/borjamoskv/c5-socint-extraction-suite/actions/runs/47468888353).
+Live availability is tracked separately in the dated reports above.
 
 See [the seal format](docs/evidence-format.md), [LICENSE](LICENSE), and
 [SECURITY.md](SECURITY.md).
